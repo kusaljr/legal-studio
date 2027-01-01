@@ -81,6 +81,8 @@ test "a firm is picked on the map, shared and changed" {
         send(mut h.state, .KeepFirm { firm: firm.clone() })
         assert h.state.has_firm()
         assert h.state.google.draw_photo
+        // The code is drawn before it's asked for.
+        assert h.state.needs_review_code() && h.state.is_waiting()
         h.state.google.has_photo = true
         frame(mut w, h, mut sh)
 
@@ -94,7 +96,6 @@ test "a firm is picked on the map, shared and changed" {
         assert under.y >= share.y + share.h && under.x + under.w == share.x + share.w
         click(mut w, mut h, mut sh, menu.child("review").child("go"))
         assert h.state.google.on
-        assert h.state.needs_review_code()
         let card = ui.key("root").child("review").child("place").child("card")
         let .Some(r) = w.rect_of(card) else { assert false; return }
         assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= width && r.y + r.h <= height

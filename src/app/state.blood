@@ -395,8 +395,8 @@ pub fn State.has_firm(s: State) -> bool { is_firm_id(s.preferences.firm.id) }
 /// Where a client writes a review of the firm, or `""` while there's none.
 pub fn State.review_link(s: State) -> str { if s.has_firm() { s.preferences.firm.review_page() } else { "" } }
 
-/// True while the code for reviews is on screen and not drawn yet.
-pub fn State.needs_review_code(s: State) -> bool { s.google.on && s.has_firm() && s.google.coded != s.review_link() }
+/// True until the firm's code for reviews is drawn, which is done before anyone asks to see it.
+pub fn State.needs_review_code(s: State) -> bool { s.has_firm() && s.google.coded != s.review_link() }
 
 /// True while Google Maps belongs on the page, for picking the firm.
 pub fn State.shows_maps(s: State) -> bool {

@@ -335,7 +335,9 @@ uint64_t legal_qr(const uint8_t *what, size_t len, uint64_t side, uint8_t *out, 
         [filter setValue:@"M" forKey:@"inputCorrectionLevel"];
         CIImage *code = filter.outputImage;
         if (!code) return 0;
-        CGImageRef image = [[CIContext context] createCGImage:code fromRect:code.extent];
+        static CIContext *painter;
+        if (!painter) painter = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer: @YES}];
+        CGImageRef image = [painter createCGImage:code fromRect:code.extent];
         if (!image) return 0;
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGContextRef context = CGBitmapContextCreate(out, side, side, 8, side * 4, space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);

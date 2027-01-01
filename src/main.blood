@@ -18,6 +18,12 @@ fn window_spec(area: ui.Rect, visible: bool) -> ui.app.WindowSpec {
     }
 }
 
+/// Shows a picture that was just put on the window, which would otherwise wait for the next click or key.
+fn repaint(mut r: ui.app.Runner<Win, Msg>) {
+    r.invalidate(Win.Main)
+    r.wake_now()
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, std.sys.Host, PageHost } {
         let r = ui.app.Runner.open<Win, Msg>()
@@ -101,12 +107,14 @@ pub fn main() -> u8 {
             let code = s.phone.on && !s.phone.drawn && !s.phone.address.is_empty()
             if code || s.next_thumb().is_some() {
                 let _ = r.with_window(Win.Main, |mut w| { if code { upload_code(mut s, mut w) } else { thumb_work(mut s, store, mut w) } })
+                repaint(mut r)
             }
             if s.google.draw_photo || s.needs_review_code() {
                 let _ = r.with_window(Win.Main, |mut w| {
                     if s.google.draw_photo { upload_firm_photo(mut s, store, mut w) }
                     if s.needs_review_code() { upload_review_code(mut s, mut w) }
                 })
+                repaint(mut r)
             }
             place_page(s, store, r.window_handle(Win.Main), r.window(Win.Main) ?? ui.WindowInfo {})
         }
