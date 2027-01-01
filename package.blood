@@ -11,7 +11,7 @@ Package {
         macos: Link {
             c_sources: ["mac/page.m", "mac/files.m", "mac/phone.m", "mac/maps.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]
-            frameworks: ["AppKit", "CoreImage", "ImageIO", "LinkPresentation", "PDFKit", "Quartz", "UniformTypeIdentifiers", "Vision", "WebKit"]
+            frameworks: ["AppKit", "CoreImage", "ImageIO", "LinkPresentation", "PDFKit", "Quartz", "QuickLookThumbnailing", "UniformTypeIdentifiers", "Vision", "WebKit"]
         }
     } }
 }

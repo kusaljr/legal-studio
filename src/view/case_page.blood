@@ -20,8 +20,7 @@ fn case_page(s: State, at: u64, k: u64, mut v: ui.View<Msg>) {
     let court = s.searches[at].found[k].court
     let c = s.searches[at].found[k].case
     let reading = s.is_reading(at, court)
-    let asking = s.is_asking(at, court)
-    let split = reading || asking
+    let split = reading
     let beside = !split && !c.hearings.is_empty() && v.width() >= TWO_COLUMNS
     let w = if split { details_w(v.width()) } else if beside { v.width() / 2.0 - EDGE * 2.0 } else { BAR_W }
     w = std.num.min(w, BAR_W)
@@ -44,7 +43,7 @@ fn case_page(s: State, at: u64, k: u64, mut v: ui.View<Msg>) {
                             gap(mut v, "g3", 26.0)
                             hearings(c, w - RAIL_W - DATE_W - 40.0, mut v)
                         }
-                        gap(mut v, "end", 40.0)
+                        gap(mut v, "end", UNDER_CHAT)
                     }
                     if beside {
                         lane(mut v, "hearings", .Hug, 0.0) { mut v => hearings(c, w - RAIL_W - DATE_W - 40.0, mut v) }
@@ -55,7 +54,7 @@ fn case_page(s: State, at: u64, k: u64, mut v: ui.View<Msg>) {
         if split {
             let rule = v.style(ui.Style { bg: .Some(rgb(LINE)) })
             v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: rule })
-            if asking { ask_panel(s, v.width() - w - EDGE * 2.0 - 1.0, mut v) } else { judgment_panel(s, mut v) }
+            judgment_panel(s, mut v)
         }
     }
 }
@@ -114,7 +113,7 @@ fn side(mut v: ui.View<Msg>, label: str, names: Vec<str>, room: f32) {
     }
 }
 
-/// What can be done with the case: read its judgment, ask about it, save it, or change whose it is.
+/// What can be done with the case: read its judgment, save it, or change whose it is.
 fn case_actions(s: State, at: u64, k: u64, mut v: ui.View<Msg>) {
     let court = s.searches[at].found[k].court
     let spot = s.saved_at(at, court)
@@ -123,10 +122,9 @@ fn case_actions(s: State, at: u64, k: u64, mut v: ui.View<Msg>) {
         if !s.is_reading(at, court) && (kept || !s.searches[at].found[k].case.decided.is_empty()) {
             symbol_button(mut v, "judgment", "doc.text", if kept { "Open फैसला" } else { "Find the full फैसला" }, 0xFFFFFF, 260.0, .OpenJudgment, true)
         }
-        if !s.is_asking(at, court) { symbol_button(mut v, "ask", "sparkles", "Ask AI", INK, 120.0, .OpenAsk) }
         if spot is .Some(where) {
             let c = s.book.clients[where.client]
-            symbol_button(mut v, "client", "bookmark.fill", shown_name(c), CLOTH, if s.is_asking(at, court) || s.is_reading(at, court) { 200.0 } else { 260.0 }, .OpenClient { client: c.id })
+            symbol_button(mut v, "client", "bookmark.fill", shown_name(c), CLOTH, if s.is_reading(at, court) { 200.0 } else { 260.0 }, .OpenClient { client: c.id })
             icon_button(mut v, "change", if s.choosing { "chevron.up" } else { "chevron.down" }, "Change client", .ToggleClients)
         } else {
             symbol_button(mut v, "save", "bookmark", "Save case", INK, 260.0, .SaveCase)

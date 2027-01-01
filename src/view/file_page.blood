@@ -1,4 +1,4 @@
-/// One of a client's files, with the others or the questions beside it. Drafts are edited here.
+/// One of a client's files, with the others beside it. Drafts are edited here.
 namespace legal_blood
 
 /// The strip with the editor's buttons.
@@ -26,7 +26,6 @@ fn file_page(s: State, at: u64, name: str, mut v: ui.View<Msg>) {
     let w = details_w(v.width()) + EDGE * 2.0
     v.row("file", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("side", ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
-            let asking = s.is_asking_client(c.id)
             let inset = v.style(ui.Style { pad: ui.Insets { left: TOP_X, top: 0.0, right: 16.0, bottom: 0.0 } })
             v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: TOP_H }, gap: 10.0, align: .Center, style: inset }) { mut v =>
                 back_button("client", .CloseFile, mut v)
@@ -34,9 +33,8 @@ fn file_page(s: State, at: u64, name: str, mut v: ui.View<Msg>) {
                     let st = v.style(ui.Style { font: ui.Font.sized(19.0, NEPALI_FACE + ui.FACE_SEMIBOLD), color: .Some(rgb(INK)) })
                     v.text_box("text", shown_name(c), .Fill, .Fill, st)
                 }
-                if !asking { symbol_button(mut v, "ask", "sparkles", "Ask AI", INK, 120.0, .OpenAsk) }
             }
-            if asking { ask_panel(s, w, mut v) } else { other_files(s, c, name, mut v) }
+            other_files(s, c, name, mut v)
         }
         let rule_st = v.style(ui.Style { bg: .Some(rgb(LINE)) })
         v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: rule_st })
@@ -94,7 +92,7 @@ fn other_files(s: State, c: Client, name: str, mut v: ui.View<Msg>) {
                     let space = v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0) })
                     v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, style: space }) { mut v =>
                         v.decorative()
-                        file_picture(s, c.id, f.name, 58.0, 40.0, mut v)
+                        file_picture(s, c.id, f.name, 50.0, 45.0, mut v)
                         v.col("about", ui.Box { w: .Fill }) { mut v =>
                             one_line(mut v, "name", plain_name(f.name), 14.0, ui.FACE_MEDIUM, INK, 22.0)
                             one_line(mut v, "added", f.added, 12.0, ui.FACE_REGULAR, FAINT, 17.0)

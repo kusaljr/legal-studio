@@ -13,7 +13,7 @@ test "asking leads to the settings until an agent is on" {
     assert s.preferences_changed
     send(mut s, .CloseSettings)
     send(mut s, .OpenAsk)
-    assert s.is_asking(0, 1)
+    assert s.is_chatting()
 }
 
 test "a question is answered piece by piece, and the next one follows on" {
@@ -50,21 +50,21 @@ test "a question is answered piece by piece, and the next one follows on" {
     assert s.chats[0].turns[1].answer.is_empty()
 }
 
-test "the judgment makes way for questions and comes back" {
+test "the chat floats over the judgment" {
     let s = with_open_case()
     send(mut s, .SwitchAgent { agent: .Claude })
+    assert s.can_ask() && !s.is_chatting()
     show_judgment(mut s)
-    assert s.shows_judgment()
     send(mut s, .OpenAsk)
-    assert !s.shows_judgment()
-    send(mut s, .OpenJudgment)
-    assert s.shows_judgment()
+    assert s.shows_judgment() && s.is_chatting()
     send(mut s, .OpenSettings)
-    assert !s.shows_judgment()
+    assert !s.shows_judgment() && !s.is_chatting() && !s.can_ask()
     send(mut s, .CloseSettings)
-    send(mut s, .OpenAsk)
+    assert s.shows_judgment() && s.is_chatting()
     send(mut s, .CloseAsk)
-    assert s.shows_judgment()
+    assert s.shows_judgment() && !s.is_chatting()
+    send(mut s, .Home)
+    assert !s.can_ask()
 }
 
 test "signing in is noticed" {

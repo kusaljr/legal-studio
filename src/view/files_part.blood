@@ -2,7 +2,7 @@
 namespace legal_blood
 
 const TILE_W: f32 = 168.0
-const TILE_PICTURE_H: f32 = 116.0
+const TILE_PICTURE_H: f32 = 152.0
 const TILE_GAP: f32 = 16.0
 
 /// How many files there have to be before there's a field to find one.
@@ -83,7 +83,7 @@ fn file_tile(s: State, client: u64, f: ClientFile, mut v: ui.View<Msg>) {
     }
 }
 
-/// A photo or a page as it looks, or a symbol for what the file is.
+/// The photo or the first page as it looks, or a symbol for the kinds of file macOS can't draw.
 fn file_picture(s: State, client: u64, name: str, w: f32, h: f32, mut v: ui.View<Msg>) {
     let image = s.thumb(client, name) ?? ui.ImageId.none()
     let st = v.style(ui.Style { bg: .Some(rgb(if file_kind(name) is .Draft { COVER } else { WASH })), border: .Some(rgb(LINE)), border_w: 1.0, radius: 8.0, clip_children: true })

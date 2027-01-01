@@ -29,8 +29,8 @@ fn leave_client(mut s: State) {
         let _ = try s.book.clients.remove(at)
         touch(mut s)
     }
+    close_file(mut s)
     s.client = .None
-    s.file = FilePage {}
     close_phone(mut s)
 }
 
@@ -129,11 +129,20 @@ fn open_saved(mut s: State, key: str, number: str) {
     s.problem = ""
 }
 
+/// Closes the open file. A draft may have been edited, so its picture is made again.
+fn close_file(mut s: State) {
+    if s.client is .Some(client) && file_kind(s.file.name) is .Draft {
+        for i in 0..s.thumbs.len() { if s.thumbs[i].client == client && s.thumbs[i].name == s.file.name { s.thumbs[i].old = true } }
+    }
+    s.file = FilePage {}
+}
+
 /// Opens one of the files of the client on screen.
 fn open_file(mut s: State, name: str) {
     let at = s.open_client() ?? return
     for f in s.book.clients[at].files {
         if f.name != name { continue }
+        close_file(mut s)
         s.file = FilePage { name: name.clone() }
         s.file.title.set(plain_name(name))
         return

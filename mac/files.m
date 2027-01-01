@@ -4,11 +4,13 @@
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
 #import <PDFKit/PDFKit.h>
+#import <QuickLookThumbnailing/QuickLookThumbnailing.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <Vision/Vision.h>
 #import <stdatomic.h>
 #import <sys/xattr.h>
 #import "files.h"
+#import "page.h"
 
 extern void *blood_mac_nswindow(uint64_t host);
 
@@ -295,29 +297,80 @@ uint64_t legal_read_file(const uint8_t *path, size_t path_len, const uint8_t *in
 
 // MARK: Pictures
 
-// Draws the picture or PDF at `path` to fill a `w` by `h` tile, as RGBA. Returns 0 for other files.
-uint64_t legal_thumbnail(const uint8_t *path, size_t path_len, uint64_t w, uint64_t h, uint8_t *out, size_t room) {
+@interface Sketch : NSObject
+@property(nonatomic, strong) NSDate *of;
+@property(nonatomic, strong) NSDate *since;
+@property(nonatomic) bool done;
+@property(nonatomic, strong) id image;
+@end
+@implementation Sketch
+@end
+
+// The first page of a document as Quick Look draws it for Finder, which takes a moment and happens
+// outside the app. Returns 2 until it's there, then 1 once, or 0 if the file has none.
+static int sketch_of(NSString *path, CGFloat side, CGImageRef *image) {
+    static NSMutableDictionary<NSString *, Sketch *> *sketches;
+    if (!sketches) sketches = [NSMutableDictionary new];
+    NSDate *now = changed(path);
+    if (!now) return 0;
+    // A draft that was just closed may still be on its way to the disk.
+    if (legal_is_saving()) return 2;
+    Sketch *known = sketches[path];
+    if (known && [known.of isEqualToDate:now]) {
+        bool late = !known.done && known.since.timeIntervalSinceNow < -20;
+        if (!known.done && !late) return 2;
+        [sketches removeObjectForKey:path];
+        if (!known.image) return 0;
+        *image = CGImageRetain((__bridge CGImageRef)known.image);
+        return 1;
+    }
+    Sketch *sketch = sketches[path] = [Sketch new];
+    sketch.of = now;
+    sketch.since = [NSDate date];
+    QLThumbnailGenerationRequest *request = [[QLThumbnailGenerationRequest alloc] initWithFileAtURL:[NSURL fileURLWithPath:path]
+        size:CGSizeMake(side, side) scale:1 representationTypes:QLThumbnailGenerationRequestRepresentationTypeThumbnail];
+    [QLThumbnailGenerator.sharedGenerator generateBestRepresentationForRequest:request completionHandler:^(QLThumbnailRepresentation *found, NSError *error) {
+        id drawn = (__bridge id)found.CGImage;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            sketch.image = drawn;
+            sketch.done = true;
+        });
+    }];
+    return 2;
+}
+
+// Draws the file at `path` on a `w` by `h` tile, as RGBA. A photo is cut to the tile's shape if `fill` is 1. Returns 1 when it's drawn, 2 while its
+// picture is still being made and 0 if there is none for it.
+uint64_t legal_thumbnail(const uint8_t *path, size_t path_len, uint64_t w, uint64_t h, uint64_t fill, uint8_t *out, size_t room) {
     @autoreleasepool {
         if (!w || !h || w > 2048 || h > 2048 || w * h * 4 > room) return 0;
         NSString *from = text(path, path_len);
+        NSString *type = from.pathExtension.lowercaseString;
         CGImageRef image = NULL;
-        if ([from.pathExtension.lowercaseString isEqualToString:@"pdf"]) {
-            PDFPage *first = [[[PDFDocument alloc] initWithURL:[NSURL fileURLWithPath:from]] pageAtIndex:0];
+        bool photo = [[UTType typeWithFilenameExtension:type] conformsToType:UTTypeImage];
+        if ([type isEqualToString:@"pdf"]) {
+            // A page can't be drawn once its document is gone.
+            NS_VALID_UNTIL_END_OF_SCOPE PDFDocument *pdf = [[PDFDocument alloc] initWithURL:[NSURL fileURLWithPath:from]];
+            PDFPage *first = [pdf pageAtIndex:0];
             if (first) image = picture_of_page(first, MAX(w, h) * 1.5);
-        } else {
+        } else if (photo) {
             image = picture_at(from, MAX(w, h) * 2);
+        } else {
+            int state = sketch_of(from, MAX(w, h) * 1.6, &image);
+            if (state != 1) return state;
         }
         if (!image) return 0;
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGContextRef context = CGBitmapContextCreate(out, w, h, 8, w * 4, space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
         CGColorSpaceRelease(space);
         if (context) {
-            CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+            // A photo is shown whole, on the gray of the tile. A page fills its tile from the top.
+            CGFloat back = photo ? 0.957 : 1;
+            CGContextSetRGBFillColor(context, back, back, photo ? 0.969 : 1, 1);
             CGContextFillRect(context, CGRectMake(0, 0, w, h));
             CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
-            CGFloat iw = CGImageGetWidth(image), ih = CGImageGetHeight(image), k = MAX(w / iw, h / ih);
-            // The top of a page says more about it than its middle.
-            CGContextDrawImage(context, CGRectMake((w - iw * k) / 2, ih > iw ? h - ih * k : (h - ih * k) / 2, iw * k, ih * k), image);
+            CGFloat iw = CGImageGetWidth(image), ih = CGImageGetHeight(image), k = photo && !fill ? MIN(w / iw, h / ih) : MAX(w / iw, h / ih);
+            CGContextDrawImage(context, CGRectMake((w - iw * k) / 2, !photo || (fill && ih > iw) ? h - ih * k : (h - ih * k) / 2, iw * k, ih * k), image);
             CGContextRelease(context);
             for (size_t i = 3; i < w * h * 4; i += 4) out[i] = 255;
         }

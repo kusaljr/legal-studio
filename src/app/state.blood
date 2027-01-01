@@ -92,8 +92,7 @@ pub enum About { Case { search: u64, court: u64 }, Client { client: u64 } }
 /// the app closes.
 pub struct Chat { pub client: u64 = 0, pub court: str = "", pub number: str = "", pub turns: Vec<Turn> = [] }
 
-/// The panel for asking. It takes the judgment's place beside a case, and stands beside a client or
-/// one of their files.
+/// The chat that floats over the page.
 pub struct AskPanel {
     pub on: bool = false
     pub about: About = .Client { client: 0 }
@@ -128,8 +127,8 @@ pub struct PhonePanel {
 @derive(Copy, Eq)
 pub enum PhoneStep { Waiting, Connected, Receiving }
 
-/// A file's picture on the window, or `none` if it couldn't be made.
-pub struct Thumb { pub client: u64, pub name: str, pub image: ui.ImageId = ui.ImageId.none() }
+/// A file's picture on the window, or `none` if it couldn't be made. It's `old` once the file changed.
+pub struct Thumb { pub client: u64, pub name: str, pub image: ui.ImageId = ui.ImageId.none(), pub old: bool = false }
 
 /// Something for macOS to do with the client's files.
 @derive(Eq)
@@ -286,13 +285,21 @@ pub fn State.scope_name(s: State, scope: Scope) -> str {
 
 /// True while the judgment panel belongs on the page for this case.
 pub fn State.is_reading(s: State, search: u64, court: u64) -> bool {
-    !(s.reading.step is .Closed) && !s.is_asking(search, court) && s.reading.search == search && s.reading.court == court
+    !(s.reading.step is .Closed) && s.reading.search == search && s.reading.court == court
 }
 
-/// True while the panel beside this case is the one for questions.
-pub fn State.is_asking(s: State, search: u64, court: u64) -> bool { s.ask.on && s.ask.about == About.Case { search, court } }
+/// True while there's a case or a client on screen to ask about.
+pub fn State.can_ask(s: State) -> bool { !s.settings && subject(s).is_some() }
 
-/// True while the panel stands beside this client, for questions about them or one of their cases.
+/// True while the chat is on screen. It stays open from a client's case to the client, and closes
+/// out of sight on any other page.
+pub fn State.is_chatting(s: State) -> bool {
+    if s.settings || !s.ask.on { return false }
+    let about = subject(s) ?? return false
+    about == s.ask.about || (about is .Client { client } && s.is_asking_client(client))
+}
+
+/// True while the chat is about this client or one of their cases.
 pub fn State.is_asking_client(s: State, client: u64) -> bool { s.ask.on && s.client_of(s.ask.about) == .Some(client) }
 
 /// The id of the client a question is about.
@@ -367,14 +374,18 @@ pub fn State.column(s: State, stage: Stage) -> Vec<u64> {
     out
 }
 
-/// The first file on the open client's page whose picture hasn't been made. Only photos and PDFs have one.
-pub fn State.next_thumb(s: State) -> Option<str> {
-    if s.shown.is_some() || s.settings { return .None }
-    let at = s.open_client() ?? return .None
+/// The files of the open client whose pictures are still to be made, or made again.
+pub fn State.missing_thumbs(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.shown.is_some() || s.settings { return out }
+    let at = s.open_client() ?? return out
+    let client = s.book.clients[at].id
     for f in s.book.clients[at].files {
-        if (file_kind(f.name) is .Photo || extension(f.name) == "pdf") && s.thumb(s.book.clients[at].id, f.name).is_none() { return .Some(f.name.clone()) }
+        let made = false
+        for t in s.thumbs { if t.client == client && t.name == f.name && !t.old { made = true } }
+        if !made { out.push(f.name.clone()) }
     }
-    .None
+    out
 }
 
 pub fn State.thumb(s: State, client: u64, name: str) -> Option<ui.ImageId> {
@@ -385,7 +396,7 @@ pub fn State.thumb(s: State, client: u64, name: str) -> Option<ui.ImageId> {
 /// True while there's work the main loop has to look at again soon.
 pub fn State.is_waiting(s: State) -> bool {
     !(s.job is .Idle) || !(s.read_job is .Idle) || !(s.ask_job is .Idle) || s.unsaved > 0 || s.check_agents || s.signing_in.is_some()
-        || s.expecting || s.phone.on || !s.chores.is_empty() || !s.filings.is_empty() || s.next_thumb().is_some()
+        || s.expecting || s.phone.on || !s.chores.is_empty() || !s.filings.is_empty() || !s.missing_thumbs().is_empty()
         || !(s.google.job is .Idle) || s.needs_review_code() || s.shows_maps()
 }
 

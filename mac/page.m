@@ -203,6 +203,13 @@ void legal_refocus(NSWindow *window, NSView *gone) {
     }
 }
 
+// Puts `view` right over the app's own, and so under the layer the app draws its chat and menus on.
+static void lay_over(NSView *root, NSView *view) {
+    NSView *own = nil;
+    for (NSView *one in root.subviews) if ([one conformsToProtocol:@protocol(NSTextInputClient)] && ![one isKindOfClass:WKWebView.class]) own = one;
+    [root addSubview:view positioned:NSWindowAbove relativeTo:own];
+}
+
 static void close_page(void) {
     if (!shared) return;
     LegalPage *old = shared;
@@ -233,7 +240,7 @@ static void place_page(NSView *root, NSRect frame, NSString *path, bool draft) {
         shared.view = make_view(frame);
         shared.view.navigationDelegate = shared;
     }
-    if (shared.view.superview != root) [root addSubview:shared.view];
+    if (shared.view.superview != root) lay_over(root, shared.view);
     if (!NSEqualRects(shared.view.frame, frame)) {
         shared.view.frame = frame;
         [shared fit];
@@ -247,7 +254,7 @@ static void place_preview(NSView *root, NSRect frame, NSString *path) {
         preview.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         preview.shouldCloseWithWindow = NO;
     }
-    if (preview.superview != root) [root addSubview:preview];
+    if (preview.superview != root) lay_over(root, preview);
     if (!NSEqualRects(preview.frame, frame)) preview.frame = frame;
     if (![previewed isEqualToString:path]) {
         previewed = path;
@@ -285,6 +292,9 @@ void legal_page_cover(uint64_t on) {
     if (shared && (on || shared.view.hidden)) shared.view.hidden = on || (shared.isDraft && !shared.isReady) || shared.view.isLoading;
     if (preview) preview.hidden = on != 0;
 }
+
+// True while an edited draft is on its way to the disk.
+bool legal_is_saving(void) { return saving > 0; }
 
 // Waits a moment for what was last typed to reach the disk.
 void legal_page_save(void) {

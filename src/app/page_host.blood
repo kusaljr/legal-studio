@@ -15,7 +15,7 @@ extern service PageHost {
     fn expecting() -> u64 = "legal_is_expecting"
     fn next_file(mut out: [u8]) -> u64 = "legal_next_file"
     fn read_file(path: [u8], into: [u8], picture: [u8]) -> u64 = "legal_read_file"
-    fn thumbnail(path: [u8], w: u64, h: u64, mut out: [u8]) -> u64 = "legal_thumbnail"
+    fn thumbnail(path: [u8], w: u64, h: u64, fill: u64, mut out: [u8]) -> u64 = "legal_thumbnail"
     fn qr(text: [u8], side: u64, mut out: [u8]) -> u64 = "legal_qr"
     fn trash(path: [u8]) -> u64 = "legal_trash"
     fn reveal(path: [u8]) = "legal_reveal"
@@ -97,23 +97,29 @@ fn place_page(s: State, store: Store, host: u64, info: ui.WindowInfo) needs { Pa
 
 /// A file's picture fills this many pixels, twice its size in points.
 const THUMB_PX_W: u64 = 336
-const THUMB_PX_H: u64 = 232
+const THUMB_PX_H: u64 = 304
 
-/// Draws the next file of the open client that has no picture yet, in the place of another client's.
-fn thumb_work(mut s: State, store: Store, mut w: ui.Window) needs { ui.WindowHost, PageHost } {
-    let client = s.client ?? return
-    let name = s.next_thumb() ?? return
-    let old = ui.ImageId.none()
-    for i in 0..s.thumbs.len() {
-        if s.thumbs[i].client == client { continue }
-        old = s.thumbs[i].image
-        let _ = try s.thumbs.remove(i)
-        break
-    }
+/// Draws one of the open client's files that has no picture yet, or an old one, in the place of
+/// another client's. macOS makes them on its own time, so the first one that's done is taken.
+/// Returns false if none was.
+fn thumb_work(mut s: State, store: Store, mut w: ui.Window) -> bool needs { ui.WindowHost, PageHost } {
+    let client = s.client ?? return false
     let rgba = std.Vec.filled(THUMB_PX_W * THUMB_PX_H * 4, 0)
-    let texels: [u8] = rgba.view_of_mut()
-    let drawn = PageHost.thumbnail(store.file_path(client, name), THUMB_PX_W, THUMB_PX_H, mut texels) == 1
-    s.thumbs.push(Thumb { client, name, image: if drawn { w.replace_image(old, rgba, THUMB_PX_W, THUMB_PX_H) } else { .none() } })
+    for name in s.missing_thumbs() {
+        let texels: [u8] = rgba.view_of_mut()
+        let done = PageHost.thumbnail(store.file_path(client, name), THUMB_PX_W, THUMB_PX_H, 0, mut texels)
+        if done == 2 { continue }
+        let old = ui.ImageId.none()
+        for i in 0..s.thumbs.len() {
+            if s.thumbs[i].client == client && s.thumbs[i].name != name { continue }
+            old = s.thumbs[i].image
+            let _ = try s.thumbs.remove(i)
+            break
+        }
+        s.thumbs.push(Thumb { client, name: name.clone(), image: if done == 1 { w.replace_image(old, rgba, THUMB_PX_W, THUMB_PX_H) } else { .none() } })
+        return true
+    }
+    false
 }
 
 /// A firm's photo fills this many pixels, twice the largest size it's drawn at.
@@ -129,12 +135,12 @@ fn upload_firm_photo(mut s: State, store: Store, mut w: ui.Window) needs { ui.Wi
     if !s.has_firm() { return }
     let rgba = std.Vec.filled(FIRM_PX_W * FIRM_PX_H * 4, 0)
     let texels: [u8] = rgba.view_of_mut()
-    s.google.has_photo = PageHost.thumbnail(store.firm_photo(), FIRM_PX_W, FIRM_PX_H, mut texels) == 1
+    s.google.has_photo = PageHost.thumbnail(store.firm_photo(), FIRM_PX_W, FIRM_PX_H, 1, mut texels) == 1
     if !s.google.has_photo { return }
     s.google.photo = w.replace_image(s.google.photo, rgba, FIRM_PX_W, FIRM_PX_H)
     let small = std.Vec.filled(FACE_PX * FACE_PX * 4, 0)
     let square: [u8] = small.view_of_mut()
-    if PageHost.thumbnail(store.firm_photo(), FACE_PX, FACE_PX, mut square) == 1 { s.google.face = w.replace_image(s.google.face, small, FACE_PX, FACE_PX) }
+    if PageHost.thumbnail(store.firm_photo(), FACE_PX, FACE_PX, 1, mut square) == 1 { s.google.face = w.replace_image(s.google.face, small, FACE_PX, FACE_PX) }
 }
 
 /// Draws the QR code for the firm's reviews.

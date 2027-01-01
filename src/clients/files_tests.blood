@@ -53,7 +53,7 @@ fn with_files() -> State {
 test "a file is opened, renamed and put in the Trash" {
     let s = with_files()
     assert s.book.clients[0].files[0].name == "deed.pdf"
-    assert s.next_thumb() == Option.Some("deed.pdf")
+    assert s.missing_thumbs() == ["deed.pdf", "photo.jpg"]
     assert s.open_file().is_none()
     send(mut s, .OpenFile { name: "missing.pdf" })
     assert s.open_file().is_none()
@@ -75,6 +75,20 @@ test "a file is opened, renamed and put in the Trash" {
     s.filings.clear()
     send(mut s, .DeleteClient)
     assert s.filings == [Filing.TrashAll { client: 1 }]
+}
+
+test "a draft's picture is made again after it was open" {
+    let s = with_files()
+    send(mut s, .Added { client: 1, name: "Lease.html", day: "2027-01-03" })
+    for name in ["Lease.html", "deed.pdf", "photo.jpg"] { s.thumbs.push(Thumb { client: 1, name: name.clone() }) }
+    assert s.missing_thumbs().is_empty()
+    send(mut s, .OpenFile { name: "deed.pdf" })
+    send(mut s, .OpenFile { name: "Lease.html" })
+    assert s.missing_thumbs().is_empty()
+    send(mut s, .OpenFile { name: "photo.jpg" })
+    assert s.missing_thumbs() == ["Lease.html"]
+    send(mut s, .CloseFile)
+    assert s.missing_thumbs() == ["Lease.html"]
 }
 
 test "a client with only a file is kept" {

@@ -1,0 +1,194 @@
+/// The chat with an AI about the case, the client or the document on screen. It floats over the
+/// bottom right corner of the page, and is a button there until it's opened.
+namespace legal_blood
+
+const CHAT_W: f32 = 440.0
+const CHAT_H: f32 = 580.0
+const CHAT_HEAD: f32 = 56.0
+const CHAT_LINE: f32 = 68.0
+const CHAT_LOGIN: f32 = 44.0
+const CHAT_PAD: f32 = 18.0
+/// The space between the chat and the edges of the window.
+const CHAT_EDGE: f32 = 20.0
+const CHAT_ROUND: f32 = 16.0
+
+const BUBBLE_W: f32 = 112.0
+const BUBBLE_H: f32 = 46.0
+
+/// What the pages leave free at their end, so the button never hides the last line.
+const UNDER_CHAT: f32 = 90.0
+
+/// Where the chat or its button is in a window of this size, in points from its top left. It's a
+/// single line until something has been asked.
+fn chat_rect(s: State, window_w: f32, window_h: f32) -> ui.Rect {
+    let w = BUBBLE_W
+    let h = BUBBLE_H
+    if s.is_chatting() {
+        let login = if s.preferences.active() is .Some(agent) && is_out_of_reach(s, agent) { CHAT_LOGIN } else { 0.0 }
+        w = CHAT_W
+        h = if s.chat().is_none() { CHAT_HEAD + CHAT_LINE + login } else { std.num.min(CHAT_H, window_h - HEADER_H - CORD - CHAT_EDGE * 2.0) }
+    }
+    ui.Rect.new(window_w - CHAT_EDGE - w, window_h - CHAT_EDGE - h, w, h)
+}
+
+pub fn chat_card() -> ui.Id { ui.key("root").child("chat").child("row").child("card") }
+
+/// Only what's marked as an overlay here is drawn over a judgment or a file.
+fn chat_layer(s: State, mut v: ui.View<Msg>) {
+    let at = chat_rect(s, v.width(), v.height())
+    v.col("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.spacer("above", .Fill, .Fixed { pt: at.y })
+        v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: at.h } }) { mut v =>
+            v.spacer("before", .Fixed { pt: at.x }, .Fill)
+            if s.is_chatting() { chat(s, at.h, mut v) } else { chat_button(mut v) }
+        }
+    }
+}
+
+fn chat_button(mut v: ui.View<Msg>) {
+    let lift = v.style(ui.Style { overlay: true, bg: .Some(rgb(CLOTH)), radius: BUBBLE_H / 2.0, shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: 0.24 })
+    v.stack("button", ui.Box { w: .Fixed { pt: BUBBLE_W }, h: .Fill, style: lift }) { mut v =>
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(CLOTH)), hover_bg: .Some(rgb(CLOTH_DARK)), pressed_bg: .Some(rgb(CLOTH_DARKER)), radius: BUBBLE_H / 2.0 })
+        v.button_box("go", "Ask AI", .Fill, .Fill, hit, .OpenAsk)
+        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", "sparkles", 19.0, 15.0, ui.FACE_MEDIUM, .Color { color: rgb(0xFFFFFF) })
+            write(mut v, "text", "Ask AI", 14.5, ui.FACE_SEMIBOLD, 0xFFFFFF)
+        }
+    }
+}
+
+fn chat(s: State, h: f32, mut v: ui.View<Msg>) {
+    let agent = s.preferences.active() ?? .Claude
+    let card = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(EDGING)), border_w: 1.0
+        radius: CHAT_ROUND, shadow_blur: 32.0, shadow_dy: 10.0, shadow_alpha: 0.2, clip_children: true
+    })
+    v.col("card", ui.Box { w: .Fixed { pt: CHAT_W }, h: .Fixed { pt: h }, style: card }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseAsk)
+        let ends = v.style(ui.Style { pad: ui.Insets { left: CHAT_PAD, top: 0.0, right: 10.0, bottom: 0.0 } })
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_HEAD - 1.0 }, gap: 4.0, align: .Center, style: ends }) { mut v =>
+            one_line(mut v, "about", chat_name(s), 15.5, ui.FACE_SEMIBOLD, INK, 24.0)
+            for one in agents() { if s.preferences.is_on(one) { agent_choice(s, one, one == agent, mut v) } }
+            icon_button(mut v, "close", "xmark", "Close", .CloseAsk, MUTED, 13.0)
+        }
+        rule(mut v, "rule")
+        if s.chat() is .Some(at) { chat_turns(s, at, mut v) }
+        if is_out_of_reach(s, agent) {
+            let inset = v.style(ui.Style { pad: ui.Insets { left: CHAT_PAD, top: 8.0, right: 14.0, bottom: 0.0 } })
+            v.row("login", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_LOGIN }, gap: 12.0, align: .Center, style: inset }) { mut v =>
+                one_line(mut v, "text", "${agent.label()} is ${if s.agents[s.agent(agent)].login is .Missing { "not installed" } else { "signed out" }}", 13.5, ui.FACE_REGULAR, RED, 21.0)
+                outline_button(mut v, "settings", "Settings", .ShowTab { tab: .Ai })
+            }
+        }
+        let line = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+        v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_LINE - 1.0 }, gap: 8.0, align: .Center, style: line }) { mut v => ask_line(s, mut v) }
+    }
+}
+
+/// The client or the case the chat is about.
+fn chat_name(s: State) -> str {
+    match s.ask.about {
+        .Client { client } => if s.book.at(client) is .Some(at) { shown_name(s.book.clients[at]) } else { "" }
+        .Case { search, .. } => s.searches[search].number.clone()
+    }
+}
+
+/// The last question stays at the top with its answer under it, and the earlier ones follow. Each
+/// new question starts a fresh list, which puts it in view wherever the last one was scrolled to.
+fn chat_turns(s: State, at: u64, mut v: ui.View<Msg>) {
+    let n = s.chats[at].turns.len()
+    v.scroll("turns-$n", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        gap(mut v, "start", 16.0)
+        let inset = v.style(ui.Style { pad: ui.Insets.xy(CHAT_PAD, 0.0) })
+        for k in 0..n {
+            let i = n - 1 - k
+            let writing = k == 0 && (s.ask_job == .Running { chat: at } || s.ask_job == .Start { chat: at })
+            // The widest text there's room for on one line.
+            v.col_ix(i, ui.Box { w: .Fill, gap: 8.0, style: inset }) { mut v => turn(s, s.chats[at].turns[i], writing, CHAT_W - CHAT_PAD * 2.0 - 10.0, mut v) }
+        }
+    }
+    rule(mut v, "under")
+}
+
+fn agent_choice(s: State, agent: Agent, here: bool, mut v: ui.View<Msg>) {
+    v.stack(agent.command(), ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 32.0 } }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(if here { rgb(HOVER) } else { ui.Color.clear() }), hover_bg: .Some(rgb(HOVER)), radius: CORNER })
+        v.button_box("go", agent.label(), .Fill, .Fill, st, .ChooseAgent { agent })
+        v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            agent_icon(s, mut v, agent, 18.0)
+        }
+    }
+}
+
+fn ask_line(s: State, mut v: ui.View<Msg>) {
+    let back = Option.Some(rgb(WASH))
+    let typing = v.style(ui.Style { bg: back, hover_bg: back, pressed_bg: back, radius: 21.0, pad: ui.Insets.xy(16.0, 11.0), color: field_ink(s.ask.draft) })
+    v.text_field("question", "Ask, or have a document written", s.ask.draft, .{
+        h: .Fixed { pt: 42.0 }, font: .Some(font_for(s.ask.draft.value, 14.5, ui.FACE_REGULAR)), style: typing
+    }, |move change| .Draft { change: move change })
+    v.on_key(.Enter, ui.Mods {}, .SendQuestion)
+    let busy = is_answering(s)
+    v.stack("send", ui.Box { w: .Fixed { pt: 42.0 }, h: .Fixed { pt: 42.0 } }) { mut v =>
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(CLOTH)), hover_bg: .Some(rgb(CLOTH_DARK)), pressed_bg: .Some(rgb(CLOTH_DARKER)), radius: 21.0 })
+        v.button_box("go", if busy { "Stop" } else { "Ask" }, .Fill, .Fill, hit, if busy { .StopAnswer } else { .SendQuestion })
+        v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", if busy { "stop.fill" } else { "arrow.up" }, 18.0, 15.0, ui.FACE_SEMIBOLD, .Color { color: rgb(0xFFFFFF) })
+        }
+    }
+}
+
+fn turn(s: State, t: Turn, writing: bool, room: f32, mut v: ui.View<Msg>) {
+    let w = split_answer(t.answer)
+    let bubble = v.style(ui.Style { bg: .Some(rgb(WASH)), radius: 10.0, pad: ui.Insets.xy(14.0, 11.0) })
+    v.row("asked", ui.Box { w: .Fill }) { mut v =>
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        let most = room * 0.86
+        let w = std.num.min(v.measure_text(t.question, font_for(t.question, 14.5, ui.FACE_REGULAR)) + 32.0, most)
+        v.col("question", ui.Box { w: .Fixed { pt: w }, style: bubble }) { mut v => write_long(mut v, "text", t.question, 14.5, INK, most - 28.0) }
+    }
+    v.row("by", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }) { mut v =>
+        agent_icon(s, mut v, t.agent, 18.0)
+        write(mut v, "agent", t.agent.label(), 13.5, ui.FACE_SEMIBOLD, INK)
+        if writing {
+            ui.kit.spinner(mut v, "busy", 13.0, rgb(MUTED))
+            if s.ask_job is .Start { .. } { write(mut v, "doing", "Reading the files", 13.0, ui.FACE_REGULAR, MUTED) }
+        }
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        if !writing && !w.said.is_empty() { icon_button(mut v, "copy", "doc.on.doc", "Copy answer", .Copy { text: w.said.trim().clone() }, MUTED, 12.0) }
+    }
+    v.col("answer", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+        let lines = w.said.split("\n")
+        for i in 0..lines.len() {
+            if lines[i].trim().is_empty() { continue }
+            v.col_ix(i, ui.Box { w: .Fill }) { mut v => write_long(mut v, "text", lines[i], 14.5, INK, room) }
+        }
+    }
+    if w.has_document && (writing || !t.file.is_empty()) {
+        gap(mut v, "before-document", 4.0)
+        document_card(s, t, w, writing, mut v)
+    }
+    if !t.problem.is_empty() { write_long(mut v, "problem", t.problem, 13.5, RED, room) }
+    gap(mut v, "after", 18.0)
+}
+
+/// The document an answer came with. It can be opened once it's all there.
+fn document_card(s: State, t: Turn, w: Written, writing: bool, mut v: ui.View<Msg>) {
+    v.stack("document", ui.Box { w: .Fill, h: .Fixed { pt: 64.0 } }) { mut v =>
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(0xFFFFFF)), hover_bg: .Some(rgb(if writing { 0xFFFFFF } else { SIDE }))
+            border: .Some(rgb(EDGING)), border_w: 1.0, radius: 10.0
+        })
+        if writing { v.rect("back", ui.Box { w: .Fill, h: .Fill, style: st }) } else { v.button_box("open", t.file, .Fill, .Fill, st, .OpenDraft { client: t.client, name: t.file.clone() }) }
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 9.0, top: 0.0, right: 16.0, bottom: 0.0 } })
+        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, style: inset }) { mut v =>
+            v.decorative()
+            file_picture(s, t.client, if t.file.is_empty() { "draft.html" } else { t.file.clone() }, 50.0, 45.0, mut v)
+            one_line(mut v, "name", if t.file.is_empty() { w.title } else { plain_name(t.file) }, 14.5, ui.FACE_SEMIBOLD, INK, 23.0)
+            if writing { write(mut v, "state", "Writing", 13.0, ui.FACE_REGULAR, MUTED) }
+        }
+    }
+}

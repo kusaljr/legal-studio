@@ -419,7 +419,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Added { client, name, day } => added(mut s, client, name, day)
         .OpenFile { name } => open_file(mut s, name)
         .OpenDraft { client, name } => open_file_of(mut s, client, name)
-        .CloseFile => s.file = FilePage {}
+        .CloseFile => close_file(mut s)
         .FileTitle { change } => { let _ = s.file.title.apply_change(change) }
         .RenameFile => rename_open_file(mut s)
         .Renamed { client, from, to } => renamed(mut s, client, from, to)
@@ -431,7 +431,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClosePhone => close_phone(mut s)
         .Do { chore } => s.chores.push(move chore)
         .EditLawyer { field, change } => edit_lawyer(mut s, field, move change)
-        .FocusAsk => if s.ask.on && !s.settings { cmds.focus(ask_field(s)) }
+        .FocusAsk => if s.is_chatting() { cmds.focus(ask_field()) }
         .SeeFirm { firm } => s.google.seen = move firm
         .MapsOffline { offline } => s.google.offline = offline
         .UseFirm => use_firm(mut s)

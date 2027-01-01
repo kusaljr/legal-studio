@@ -112,14 +112,28 @@ test "an agent is set up in the settings and asked beside the case" {
     click(mut w, mut h, mut sh, tabs.child("top").child("back").child("go"))
     assert !h.state.settings
 
-    let facts = page.child("results").child("body").child("about").child("case").index(1).child("facts").child("lane")
-    click(mut w, mut h, mut sh, facts.child("actions").child("ask").child("go"))
-    assert w.rect_of(ask_field(h.state)).is_some()
+    click(mut w, mut h, mut sh, chat_button_id())
+    assert w.rect_of(ask_field()).is_some()
+    chat_is_in_place(w, h.state, 1060.0, 560.0)
     h.state.ask.draft.set("when?")
     frame(mut w, h, mut sh)
-    w.input(mut h, .Focus { id: ask_field(h.state) })
+    w.input(mut h, .Focus { id: ask_field() })
     w.input(mut h, .Key { key: .Enter })
     assert h.state.ask_job == AskJob.Start { chat: 0 }
+    frame(mut w, h, mut sh)
+    chat_is_in_place(w, h.state, 1060.0, 560.0)
+    click(mut w, mut h, mut sh, chat_card().child("line").child("send").child("go"))
+    assert h.state.ask_job is .Stop
+    w.input(mut h, .Key { key: .Escape })
+    assert !h.state.ask.on && h.state.shown.is_some()
+}
+
+fn chat_button_id() -> ui.Id { ui.key("root").child("chat").child("row").child("button").child("go") }
+
+fn chat_is_in_place(w: ui.Scene<Msg>, s: State, width: f32, height: f32) {
+    let .Some(r) = w.rect_of(chat_card()) else { assert false; return }
+    assert r == chat_rect(s, width, height)
+    assert r.y >= HEADER_H + CORD && r.y + r.h <= height
 }
 
 test "the page without clients adds the first one" {
@@ -166,11 +180,11 @@ test "files are filtered, opened and worked on from their page" {
         let .Some(photo) = w.rect_of(open.child("page")) else { assert false; return }
         assert photo == file_rect(width, height, .Photo)
         send(mut h.state, .SwitchAgent { agent: .Codex })
-        click(mut w, mut h, mut sh, file.child("side").child("head").child("ask").child("go"))
-        assert w.rect_of(ask_field(h.state)).is_some()
+        click(mut w, mut h, mut sh, chat_button_id())
+        assert w.rect_of(ask_field()).is_some()
         click(mut w, mut h, mut sh, file.child("side").child("head").child("back").child("go"))
         assert h.state.open_file().is_none()
-        assert w.rect_of(ask_field(h.state)).is_some()
+        assert w.rect_of(ask_field()).is_some()
     }
 }
 

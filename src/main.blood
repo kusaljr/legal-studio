@@ -105,9 +105,10 @@ pub fn main() -> u8 {
             for msg in move arrival_work(mut s, store, inbox) { let _ = r.send(mut s, Win.Main, move msg, on) }
             for msg in move store_work(mut s, store) { let _ = r.send(mut s, Win.Main, move msg, on) }
             let code = s.phone.on && !s.phone.drawn && !s.phone.address.is_empty()
-            if code || s.next_thumb().is_some() {
-                let _ = r.with_window(Win.Main, |mut w| { if code { upload_code(mut s, mut w) } else { thumb_work(mut s, store, mut w) } })
-                repaint(mut r)
+            if code || !s.missing_thumbs().is_empty() {
+                let drawn = true
+                let _ = r.with_window(Win.Main, |mut w| { if code { upload_code(mut s, mut w) } else { drawn = thumb_work(mut s, store, mut w) } })
+                if drawn { repaint(mut r) }
             }
             if s.google.draw_photo || s.needs_review_code() {
                 let _ = r.with_window(Win.Main, |mut w| {
