@@ -120,6 +120,9 @@ fn thumb_work(mut s: State, store: Store, mut w: ui.Window) needs { ui.WindowHos
 const FIRM_PX_W: u64 = 800
 const FIRM_PX_H: u64 = 448
 
+/// The square one in the header, twice its size in points.
+const FACE_PX: u64 = 80
+
 /// Draws the firm's photo, if it has one.
 fn upload_firm_photo(mut s: State, store: Store, mut w: ui.Window) needs { ui.WindowHost, PageHost } {
     s.google.draw_photo = false
@@ -127,7 +130,11 @@ fn upload_firm_photo(mut s: State, store: Store, mut w: ui.Window) needs { ui.Wi
     let rgba = std.Vec.filled(FIRM_PX_W * FIRM_PX_H * 4, 0)
     let texels: [u8] = rgba.view_of_mut()
     s.google.has_photo = PageHost.thumbnail(store.firm_photo(), FIRM_PX_W, FIRM_PX_H, mut texels) == 1
-    if s.google.has_photo { s.google.photo = w.replace_image(s.google.photo, rgba, FIRM_PX_W, FIRM_PX_H) }
+    if !s.google.has_photo { return }
+    s.google.photo = w.replace_image(s.google.photo, rgba, FIRM_PX_W, FIRM_PX_H)
+    let small = std.Vec.filled(FACE_PX * FACE_PX * 4, 0)
+    let square: [u8] = small.view_of_mut()
+    if PageHost.thumbnail(store.firm_photo(), FACE_PX, FACE_PX, mut square) == 1 { s.google.face = w.replace_image(s.google.face, small, FACE_PX, FACE_PX) }
 }
 
 /// Draws the QR code for the firm's reviews.

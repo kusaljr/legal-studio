@@ -37,6 +37,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         if s.drag.on { drag_layer(s, mut v) }
         if s.picker { picker_layer(s, mut v) }
+        if s.google.menu { firm_menu_layer(s, mut v) }
         if s.phone.on { phone_layer(s, mut v) }
         if s.google.on { review_layer(s, mut v) }
     }
@@ -51,10 +52,10 @@ fn header(s: State, mut v: ui.View<Msg>) {
         }
         v.row("tools", ui.Box { w: .Fill, h: .Fixed { pt: BAR_H }, align: .Center }) { mut v =>
             lane(mut v, "ask", .Hug, 0.0) { mut v => bar(s, mut v) }
-            share_button(s, mut v)
-            v.spacer("space", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
             icon_button(mut v, "settings", "gearshape", "Settings", if s.settings { .CloseSettings } else { .OpenSettings }, 0xFFFFFF, 16.0, CLOTH_DARK)
-            v.spacer("edge", .Fixed { pt: EDGE - 8.0 }, .Fixed { pt: 1.0 })
+            v.spacer("space", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
+            firm_button(s, mut v)
+            v.spacer("edge", .Fixed { pt: EDGE }, .Fixed { pt: 1.0 })
         }
     }
     let cord = v.style(ui.Style { bg: .Some(rgb(MARIGOLD)) })

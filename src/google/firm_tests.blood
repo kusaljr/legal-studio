@@ -60,7 +60,7 @@ test "a firm is picked on the map, shared and changed" {
         let sh = ui.FakeShell {}
         frame(mut w, h, mut sh)
         let page = ui.key("root").child("page")
-        let button = page.child("header").child("tools").child("review").child("go")
+        let button = page.child("header").child("tools").child("firm").child("go")
         assert !h.state.shows_maps()
         click(mut w, mut h, mut sh, button)
         assert h.state.shows_maps()
@@ -89,6 +89,10 @@ test "a firm is picked on the map, shared and changed" {
         assert bar.w == BAR_W
         assert bar.x + bar.w < share.x
         click(mut w, mut h, mut sh, button)
+        let menu = ui.key("root").child("firm-menu").child("place").child("row").child("panel")
+        let .Some(under) = w.rect_of(menu) else { assert false; return }
+        assert under.y >= share.y + share.h && under.x + under.w == share.x + share.w
+        click(mut w, mut h, mut sh, menu.child("review").child("go"))
         assert h.state.google.on
         assert h.state.needs_review_code()
         let card = ui.key("root").child("review").child("place").child("card")

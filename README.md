@@ -90,8 +90,9 @@ presses "Use this firm". There is no key, billing or sign-in.
 
 - The app reads only the map's address, which holds the place's name and id. It doesn't read the page.
 - The firm's address and photo come from the link's preview, the same one Messages shows.
-- "Share review" at the top of the window shows clients a code that opens Google's page for writing a review,
-  and sends its link through the Mac's share menu. Google asks the client to sign in before they write one.
+- The firm's picture at the top of the window opens a menu with the firm's details and "Review QR". That shows
+  clients a code that opens Google's page for writing a review, and sends its link through the Mac's share
+  menu. Google asks the client to sign in before they write one.
 - The map can't leave Google Maps.
 
 The firm is kept in `settings.json` with the other settings, and its photo in `firm.jpg` beside it. "Change" removes both.

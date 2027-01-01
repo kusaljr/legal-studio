@@ -58,7 +58,7 @@ fn google_lines(s: State, room: f32, mut v: ui.View<Msg>) {
             google_maps(mut v)
             gap(mut v, "space", 6.0)
             v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                symbol_button(mut v, "review", "qrcode", "Share review", 0xFFFFFF, 160.0, .OpenReview, true)
+                symbol_button(mut v, "review", "qrcode", "Review QR", 0xFFFFFF, 160.0, .OpenReview, true)
                 outline_button(mut v, "maps", "Open", .OpenFirm)
                 outline_button(mut v, "unlink", "Change", .UnlinkFirm)
             }
@@ -71,18 +71,84 @@ fn firm_photo(s: State, w: f32, mut v: ui.View<Msg>) {
     v.stack("frame", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: w * PHOTO_SHAPE }, style: round }) { mut v => v.image("photo", ui.Size { w, h: w * PHOTO_SHAPE }, s.google.photo) }
 }
 
-/// The button in the header for sharing the firm's review page, or for picking the firm first.
-fn share_button(s: State, mut v: ui.View<Msg>) {
-    let label = "Share review"
-    let w = v.measure_text(label, ui.Font.sized(13.5, ui.FACE_MEDIUM)) + 50.0
-    v.stack("review", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 38.0 } }) { mut v =>
-        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(CLOTH_DARK)), hover_bg: .Some(rgb(CLOTH_DARKER)), pressed_bg: .Some(rgb(CLOTH_DARKER)), radius: CORNER })
-        v.button_box("go", label, .Fill, .Fill, hit, if s.has_firm() { .OpenReview } else { .ShowTab { tab: .Google } })
-        let inset = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
-        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, style: inset }) { mut v =>
+const FACE: f32 = 40.0
+/// The white ring around the picture.
+const RING: f32 = 2.0
+
+/// The firm's picture at the end of the header, which opens its menu, or picks the firm first.
+fn firm_button(s: State, mut v: ui.View<Msg>) {
+    let known = s.has_firm()
+    v.stack("firm", ui.Box { w: .Fixed { pt: FACE }, h: .Fixed { pt: FACE } }) { mut v =>
+        let back = rgb(if known { 0xFFFFFF } else { CLOTH_DARK })
+        let over = rgb(if known { MARIGOLD } else { CLOTH_DARKER })
+        let hit = v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0u8), bg: .Some(if s.google.menu { rgb(MARIGOLD) } else { back }), hover_bg: .Some(over), pressed_bg: .Some(over), radius: FACE / 2.0
+        })
+        v.button_box("go", if known { s.preferences.firm.name.clone() } else { "Add business" }, .Fill, .Fill, hit, if known { .ToggleFirmMenu } else { .ShowTab { tab: .Google } })
+        let inset = v.style(ui.Style { pad: ui.Insets.all(RING) })
+        v.col("face", ui.Box { w: .Fill, h: .Fill, style: inset }) { mut v =>
             v.decorative()
-            v.system_symbol("code", "qrcode", 17.0, 14.0, ui.FACE_MEDIUM, .Color { color: rgb(0xFFFFFF) })
-            write(mut v, "text", label, 13.5, ui.FACE_MEDIUM, 0xFFFFFF)
+            let size = FACE - RING * 2.0
+            let round = v.style(ui.Style { radius: size / 2.0, clip_children: true, bg: .Some(rgb(if known && !s.google.has_photo { 0xFBE9C4 } else { CLOTH_DARK })) })
+            v.col("round", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: round }) { mut v =>
+                if !known {
+                    v.system_symbol("none", "building.2", 19.0, 15.0, ui.FACE_MEDIUM, .Color { color: rgb(0xFFFFFF) })
+                } else if s.google.has_photo {
+                    v.image("photo", ui.Size { w: size, h: size }, s.google.face)
+                } else {
+                    write(mut v, "letter", first_letter(s.preferences.firm.name), 17.0, ui.FACE_SEMIBOLD, CLOTH)
+                }
+            }
+        }
+    }
+}
+
+/// The menu under the firm's picture.
+fn firm_menu_layer(s: State, mut v: ui.View<Msg>) {
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("firm-menu", ui.Box { w: .Fill, h: .Fill, style: layer }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseFirmMenu)
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("away", ui.Box { w: .Fill, h: .Fill, style: clear })
+        v.on_click(.CloseFirmMenu)
+        v.decorative()
+        v.col("place", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            gap(mut v, "upper", TITLE_H + (BAR_H + FACE) / 2.0 + DROP)
+            v.row("row", ui.Box { w: .Fill }) { mut v =>
+                v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+                firm_menu(s, mut v)
+                v.spacer("edge", .Fixed { pt: EDGE }, .Fixed { pt: 1.0 })
+            }
+        }
+    }
+}
+
+fn firm_menu(s: State, mut v: ui.View<Msg>) {
+    let name = s.preferences.firm.name
+    let wide = v.measure_text(name, font_for(name, 14.0, ui.FACE_SEMIBOLD)) + 40.0
+    let card = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(LINE)), border_w: 1.0
+        radius: 12.0, shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: 0.14, pad: ui.Insets.all(8.0)
+    })
+    v.col("panel", ui.Box { w: .Fixed { pt: std.num.max(std.num.min(wide, 320.0), 208.0) }, gap: 2.0, style: card }) { mut v =>
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0, bottom: 6.0 } })
+        v.col("head", ui.Box { w: .Fill, style: inset }) { mut v => one_line(mut v, "name", name, 14.0, ui.FACE_SEMIBOLD, INK, 22.0) }
+        menu_line(mut v, "view", "building.2", "View business", .ShowTab { tab: .Google })
+        menu_line(mut v, "review", "qrcode", "Review QR", .OpenReview)
+    }
+}
+
+fn menu_line(mut v: ui.View<Msg>, key: str, symbol: str, label: str, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 } }) { mut v =>
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(rgb(INK)), bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(HOVER)), pressed_bg: .Some(rgb(LINE))
+            radius: CORNER, pad: ui.Insets { left: 38.0, top: 9.0, right: 10.0, bottom: 8.0 }
+        })
+        v.button_box("go", label, .Fill, .Fill, st, move msg)
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+        v.row("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }) { mut v =>
+            v.decorative()
+            v.system_symbol("glyph", symbol, 18.0, 15.0, ui.FACE_MEDIUM, .Color { color: rgb(MUTED) })
         }
     }
 }

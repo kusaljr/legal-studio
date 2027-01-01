@@ -104,6 +104,9 @@ pub enum Msg {
     KeepFirm { firm: Firm }
     UnlinkFirm
     OpenFirm
+    /// Opens or closes the menu under the firm's picture.
+    ToggleFirmMenu
+    CloseFirmMenu
     OpenReview
     CloseReview
 }
@@ -119,6 +122,7 @@ fn in_scope(s: State, court: u64) -> bool {
 /// Starts a search for what's in the bar. One that's still going is given up for it.
 fn submit(mut s: State) {
     s.picker = false
+    s.google.menu = false
     s.settings = false
     s.problem = ""
     let .Some(number) = parse_number(s.number.value) else {
@@ -373,7 +377,10 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             touch(mut s)
         }
         .OpenSettings => open_settings(mut s)
-        .ShowTab { tab } => show_tab(mut s, tab)
+        .ShowTab { tab } => {
+            s.google.menu = false
+            show_tab(mut s, tab)
+        }
         .CloseSettings => {
             s.settings = false
             s.signing_in = .None
@@ -431,8 +438,14 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .KeepFirm { firm } => keep_firm(mut s, firm)
         .UnlinkFirm => unlink_firm(mut s)
         .OpenFirm => s.visit = .Some(.Firm)
+        .ToggleFirmMenu => {
+            s.picker = false
+            s.google.menu = s.has_firm() && !s.google.menu
+        }
+        .CloseFirmMenu => s.google.menu = false
         .OpenReview => {
             s.picker = false
+            s.google.menu = false
             s.google.on = s.has_firm()
         }
         .CloseReview => s.google.on = false
