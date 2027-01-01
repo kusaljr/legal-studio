@@ -28,7 +28,8 @@ fn chat_rect(s: State, window_w: f32, window_h: f32) -> ui.Rect {
     let h = BUBBLE_H
     if s.is_chatting() {
         w = CHAT_W
-        h = std.num.min(if s.chat().is_none() { empty_h(s) } else { CHAT_H }, window_h - HEADER_H - CORD - CHAT_EDGE * 2.0)
+        let most = if s.ask.list { list_h(s) } else if s.chat().is_none() { empty_h(s) } else { CHAT_H }
+        h = std.num.min(most, window_h - HEADER_H - CORD - CHAT_EDGE * 2.0)
     }
     ui.Rect.new(window_w - CHAT_EDGE - w, window_h - CHAT_EDGE - h, w, h)
 }
@@ -57,9 +58,9 @@ fn chat_layer(s: State, mut v: ui.View<Msg>) {
 enum Bubble { Ask, Working, Ready, Failed }
 
 fn bubble(s: State) -> Bubble {
-    let at = s.chat_on(subject(s) ?? return .Ask) ?? return .Ask
+    let at = s.calling(subject(s) ?? return .Ask) ?? return .Ask
     if s.answering() == .Some(at) { return .Working }
-    if !s.chats[at].unseen || s.chats[at].turns.is_empty() { return .Ask }
+    if s.chats[at].turns.is_empty() { return .Ask }
     if s.chats[at].turns[s.chats[at].turns.len() - 1].problem.is_empty() { .Ready } else { .Failed }
 }
 
@@ -93,19 +94,30 @@ fn chat(s: State, h: f32, mut v: ui.View<Msg>) {
         v.key(.Escape, ui.Mods {}, .CloseAsk)
         let ends = v.style(ui.Style { pad: ui.Insets { left: CHAT_PAD, top: 0.0, right: 10.0, bottom: 0.0 } })
         v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_HEAD - 1.0 }, gap: 4.0, align: .Center, style: ends }) { mut v =>
-            if s.ask.deleting {
+            if s.ask.deleting.is_some() {
                 one_line(mut v, "about", "Delete this chat?", 15.5, ui.FACE_SEMIBOLD, INK, 24.0)
-                outline_button(mut v, "keep", "Cancel", .AskDeleteChat { sure: false })
+                outline_button(mut v, "keep", "Cancel", .AskDeleteChat { chat: .None })
                 v.spacer("between", .Fixed { pt: 4.0 }, .Fill)
                 outline_button(mut v, "delete", "Delete", .DeleteChat)
                 v.spacer("end", .Fixed { pt: 4.0 }, .Fill)
             } else {
+                if s.ask.list { icon_button(mut v, "back", "chevron.left", "Back", .ListChats { on: false }, MUTED, 13.0) }
                 one_line(mut v, "about", about_name(s, s.ask.about), 15.5, ui.FACE_SEMIBOLD, INK, 24.0)
-                if s.chat().is_some() { icon_button(mut v, "delete", "trash", "Delete chat", .AskDeleteChat { sure: true }, MUTED, 13.0) }
+                if s.ask.list || s.chat().is_some() {
+                    symbol_button(mut v, "new", "plus", "New chat", CLOTH, 120.0, .NewChat)
+                    v.spacer("between", .Fixed { pt: 2.0 }, .Fill)
+                }
+                if !s.ask.list && !s.chats_on(s.ask.about).is_empty() {
+                    icon_button(mut v, "chats", "clock.arrow.circlepath", "Earlier chats", .ListChats { on: true }, if has_news(s) { CLOTH } else { MUTED }, 14.0)
+                }
                 icon_button(mut v, "close", "xmark", "Close", .CloseAsk, MUTED, 13.0)
             }
         }
         rule(mut v, "rule")
+        if s.ask.list {
+            chat_list(s, mut v)
+            return
+        }
         if s.chat() is .Some(at) { chat_turns(s, at, mut v) } else {
             let inset = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
             v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: SUGGESTION_GAP, justify: .End, style: inset }) { mut v =>
@@ -129,6 +141,47 @@ fn chat(s: State, h: f32, mut v: ui.View<Msg>) {
         }
         let line = v.style(ui.Style { pad: ui.Insets.all(12.0) })
         v.col("line", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_LINE }, style: line }) { mut v => ask_box(s, agent, mut v) }
+    }
+}
+
+/// True when another chat about this has an answer that hasn't been seen.
+fn has_news(s: State) -> bool {
+    for i in s.chats_on(s.ask.about) { if s.chats[i].unseen && s.chat() != .Some(i) { return true } }
+    false
+}
+
+const CHAT_ROW: f32 = 60.0
+
+fn list_h(s: State) -> f32 { std.num.min(CHAT_HEAD + 16.0 + CHAT_ROW * s.chats_on(s.ask.about).len().to_f32(), CHAT_H) }
+
+/// The chats about what's on screen, by their first question.
+fn chat_list(s: State, mut v: ui.View<Msg>) {
+    let inset = v.style(ui.Style { pad: ui.Insets.all(8.0) })
+    v.scroll("chats", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("all", ui.Box { w: .Fill, style: inset }) { mut v =>
+            let all = s.chats_on(s.ask.about)
+            for i in 0..all.len() { v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: CHAT_ROW }, align: .Center }) { mut v => chat_row(s, all[i], mut v) } }
+        }
+    }
+}
+
+fn chat_row(s: State, at: u64, mut v: ui.View<Msg>) {
+    let c = s.chats[at]
+    let name = if c.turns.is_empty() { "" } else { c.turns[0].question.clone() }
+    let day = if c.turns.is_empty() { "" } else { note_day(c.turns[c.turns.len() - 1].day, s.today) }
+    let doomed = s.ask.deleting == .Some(at)
+    v.stack("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(if doomed { rgb(WASH) } else { ui.Color.clear() }), hover_bg: .Some(rgb(WASH)), pressed_bg: .Some(rgb(LINE)), radius: 10.0 })
+        v.button_box("open", name, .Fill, .Fill, st, .PickChat { chat: at })
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 4.0, bottom: 0.0 } })
+        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, style: inset }) { mut v =>
+            v.col("text", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                v.decorative()
+                one_line(mut v, "name", name, 14.5, if c.unseen { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, INK, 23.0)
+                if s.answering() == .Some(at) { write(mut v, "state", "Working  ${elapsed(s)}", 12.5, ui.FACE_MEDIUM, CLOTH) } else if c.unseen { write(mut v, "state", "New answer", 12.5, ui.FACE_MEDIUM, CLOTH) } else if !day.is_empty() { write(mut v, "state", day, 12.5, ui.FACE_REGULAR, MUTED) }
+            }
+            icon_button(mut v, "delete", "trash", "Delete chat", .AskDeleteChat { chat: .Some(at) }, MUTED, 13.0, LINE)
+        }
     }
 }
 
@@ -158,7 +211,7 @@ fn elapsed(s: State) -> str {
 /// new question starts a fresh list, which puts it in view wherever the last one was scrolled to.
 fn chat_turns(s: State, at: u64, mut v: ui.View<Msg>) {
     let n = s.chats[at].turns.len()
-    v.scroll("turns-$n", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+    v.scroll("turns-$at-$n", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         gap(mut v, "start", 16.0)
         let inset = v.style(ui.Style { pad: ui.Insets.xy(CHAT_PAD, 0.0) })
         for k in 0..n {

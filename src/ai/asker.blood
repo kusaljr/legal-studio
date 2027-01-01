@@ -20,6 +20,8 @@ pub struct Turn {
     pub case: str = ""
     /// True until the answer is complete or given up on.
     pub pending: bool = false
+    /// The day it was asked, as `2027-01-31`.
+    pub day: str = ""
 }
 
 @derive(std.Json)

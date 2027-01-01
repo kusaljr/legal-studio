@@ -107,8 +107,8 @@ pub struct Drag {
 @derive(Copy, Eq)
 pub enum About { Case { search: u64, court: u64 }, Client { client: u64 } }
 
-/// Everything asked about one client and their cases, or about a case that isn't saved, when
-/// `client` is 0. They're all kept on disk.
+/// A conversation about one client and their cases, or about a case that isn't saved, when `client`
+/// is 0. There can be several about each. They're all kept on disk.
 @derive(std.Json)
 pub struct Chat {
     pub client: u64 = 0
@@ -117,6 +117,8 @@ pub struct Chat {
     pub turns: Vec<Turn> = []
     /// True when the last answer came while the chat was closed.
     pub unseen: bool = false
+    /// Higher than that of every chat that was opened or written in before it.
+    pub used: u64 = 0
 }
 
 /// What the agent is doing about a question, in order.
@@ -146,8 +148,12 @@ pub struct AskPanel {
     pub draft: ui.TextField = ui.TextField {}
     /// True while the list of models is open.
     pub models: bool = false
-    /// True while the chat asks whether to delete it.
-    pub deleting: bool = false
+    /// True for a new chat, until something is asked in it.
+    pub fresh: bool = false
+    /// True while the chats about the same subject are listed.
+    pub list: bool = false
+    /// The listed chat that's about to be deleted.
+    pub deleting: Option<u64> = .None
 }
 
 /// The client's file that's open, if `name` isn't empty.
@@ -376,14 +382,31 @@ fn State.chat_about(s: State, about: About) -> Chat {
     }
 }
 
-/// The questions asked so far about the panel's subject, as an index into `chats`.
-pub fn State.chat(s: State) -> Option<u64> { s.chat_on(s.ask.about) }
+/// The chat in the panel, as an index into `chats`, or none for a new one.
+pub fn State.chat(s: State) -> Option<u64> {
+    if s.ask.fresh { return .None }
+    let all = s.chats_on(s.ask.about)
+    if all.is_empty() { .None } else { .Some(all[0]) }
+}
 
-pub fn State.chat_on(s: State, about: About) -> Option<u64> {
+/// The chats about a subject, the one used last first.
+pub fn State.chats_on(s: State, about: About) -> Vec<u64> {
     let same = s.chat_about(about)
+    let out: Vec<u64> = []
     for i in 0..s.chats.len() {
-        if s.chats[i].client == same.client && s.chats[i].court == same.court && s.chats[i].number == same.number { return .Some(i) }
+        if s.chats[i].client != same.client || s.chats[i].court != same.court || s.chats[i].number != same.number { continue }
+        let at: u64 = 0
+        while at < out.len() && s.chats[out[at]].used > s.chats[i].used { at += 1 }
+        out.insert(at, i) ?? ()
     }
+    out
+}
+
+/// The chat about a subject that's being answered, or has an answer nobody has seen.
+pub fn State.calling(s: State, about: About) -> Option<u64> {
+    let all = s.chats_on(about)
+    for i in all { if s.answering() == .Some(i) { return .Some(i) } }
+    for k in all { if s.chats[k].unseen { return .Some(k) } }
     .None
 }
 
