@@ -1,0 +1,91 @@
+namespace legal_blood
+
+fn board() -> ui.Id { ui.key("root").child("page").child("home").child("board").child("columns") }
+
+fn card_id(stage: Stage, client: u64) -> ui.Id { board().child(stage.label()).index(client).child("open") }
+
+fn center(w: ui.Scene<Msg>, id: ui.Id) -> (f32, f32) {
+    let .Some(r) = w.rect_of(id) else { assert false; return (0.0, 0.0) }
+    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+fn drag(mut w: ui.Scene<Msg>, mut h: Harness, mut sh: ui.FakeShell, from: (f32, f32), to: (f32, f32)) {
+    w.input(mut h, .Move { x: from.0, y: from.1 })
+    w.input(mut h, .Down { x: from.0, y: from.1 })
+    frame(mut w, h, mut sh)
+    w.input(mut h, .Move { x: (from.0 + to.0) / 2.0, y: (from.1 + to.1) / 2.0 })
+    frame(mut w, h, mut sh)
+    w.input(mut h, .Move { x: to.0, y: to.1 })
+    frame(mut w, h, mut sh)
+    assert h.state.drag.on
+    w.input(mut h, .Up { x: to.0, y: to.1 })
+    frame(mut w, h, mut sh)
+    assert !h.state.drag.on
+}
+
+test "cards are dragged between columns and up and down in one" {
+    for (width, height) in [(1440.0f32, 870.0f32), (1060.0, 560.0)] {
+        let w = ui.Scene.open<Msg>(65536, width, height)
+        let h = Harness { state: State.new() }
+        let sh = ui.FakeShell {}
+        for name in ["d", "c", "b", "a"] { let _ = h.state.book.add(name) }
+        frame(mut w, h, mut sh)
+        assert h.state.column(.New) == [4, 3, 2, 1]
+
+        // Onto the third card.
+        drag(mut w, mut h, mut sh, center(w, card_id(.New, 4)), center(w, card_id(.New, 2)))
+        assert h.state.column(.New) == [3, 2, 4, 1]
+        assert h.state.client.is_none()
+        // Back onto the first.
+        drag(mut w, mut h, mut sh, center(w, card_id(.New, 4)), center(w, card_id(.New, 3)))
+        assert h.state.column(.New) == [4, 3, 2, 1]
+
+        let (x, y) = center(w, card_id(.New, 3))
+        let (next, _) = center(w, board().child("Active"))
+        let (last, _) = center(w, board().child("Closed"))
+        drag(mut w, mut h, mut sh, (x, y), (next, y))
+        drag(mut w, mut h, mut sh, center(w, card_id(.New, 4)), (next, 300.0))
+        assert h.state.column(.New) == [2, 1]
+        assert h.state.column(.Active).len() == 2
+        drag(mut w, mut h, mut sh, center(w, card_id(.Active, 3)), (last, 400.0))
+        assert h.state.column(.Closed) == [3]
+    }
+}
+
+test "a click on a card opens the client, and the page edits them" {
+    let w = ui.Scene.open<Msg>(65536, 1060.0, 560.0)
+    let h = Harness { state: State.new() }
+    let sh = ui.FakeShell {}
+    let id = h.state.book.add("Ram")
+    frame(mut w, h, mut sh)
+    click(mut w, mut h, mut sh, card_id(.New, id))
+    assert h.state.client == Option.Some(id)
+    assert w.rect_of(name_field(id)).is_some()
+
+    let body = ui.key("root").child("page").child("client").child("body").index(id)
+    click(mut w, mut h, mut sh, body.child("details").child("stage").child("choices").child("Active"))
+    assert h.state.book.clients[0].stage is .Active
+    h.state.form.note.set("met today")
+    frame(mut w, h, mut sh)
+    w.input(mut h, .Focus { id: body.child("work").child("note") })
+    w.input(mut h, .Key { key: .Enter })
+    assert h.state.book.clients[0].notes == ["met today"]
+}
+
+test "the case page saves the case and changes whose it is" {
+    let w = ui.Scene.open<Msg>(65536, 1060.0, 560.0)
+    let h = Harness { state: with_open_case() }
+    let sh = ui.FakeShell {}
+    frame(mut w, h, mut sh)
+    let facts = ui.key("root").child("page").child("results").child("body").child("about").child("case").index(1).child("facts").child("lane")
+    click(mut w, mut h, mut sh, facts.child("actions").child("save").child("go"))
+    assert h.state.book.clients[0].name == "राम"
+    click(mut w, mut h, mut sh, facts.child("actions").child("change").child("go"))
+    click(mut w, mut h, mut sh, facts.child("choices").child("names").child("parties").index(1).child("pick"))
+    assert h.state.book.clients.len() == 1
+    assert h.state.book.clients[0].name == "श्याम"
+    assert !h.state.choosing
+    click(mut w, mut h, mut sh, facts.child("actions").child("client").child("go"))
+    assert h.state.shown.is_none()
+    assert h.state.open_client() == Option.Some(0u64)
+}

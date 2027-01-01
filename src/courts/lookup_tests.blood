@@ -1,0 +1,11 @@
+namespace legal_blood
+
+test "what someone types reaches curl as one argument" {
+    for court in all_courts() {
+        let cmd = court_command(court, "079-CP-0123")
+        assert cmd.program == "/usr/bin/curl"
+        let hits: u64 = 0
+        for a in cmd.args { if a == "mudda_no=079-CP-0123" || a == "regno=079-CP-0123" { hits += 1 } }
+        assert hits == 1
+    }
+}

@@ -1,0 +1,128 @@
+/// One client: how to reach them, their cases and notes.
+namespace legal_blood
+
+const DETAILS_W: f32 = 360.0
+
+/// The widest text the right column has room for on one line in the smallest window.
+const WORK_LINE_W: f32 = 480.0
+
+pub fn name_field(client: u64) -> ui.Id {
+    ui.key("root").child("page").child("client").child("body").index(client).child("details").child("name").child("field")
+}
+
+fn client_page(s: State, at: u64, mut v: ui.View<Msg>) {
+    let c = s.book.clients[at]
+    v.col("client", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        client_head(s, c, mut v)
+        v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let inset = v.style(ui.Style { pad: ui.Insets { left: EDGE, top: 8.0, right: EDGE, bottom: 40.0 } })
+            v.row_ix(c.id, ui.Box { w: .Fill, gap: 40.0, style: inset }) { mut v =>
+                v.col("details", ui.Box { w: .Fixed { pt: DETAILS_W }, gap: 12.0 }) { mut v => contact(s, c, mut v) }
+                v.col("work", ui.Box { w: .Fill, max_w: BAR_W }) { mut v =>
+                    heading_line(mut v, "cases-head", "Cases", c.cases.len())
+                    for i in 0..c.cases.len() {
+                        v.col_ix(i, ui.Box { w: .Fill }) { mut v => saved_case(s, c.cases[i], mut v) }
+                    }
+                    if c.cases.is_empty() { write(mut v, "no-cases", "No cases", 13.5, ui.FACE_REGULAR, MUTED) }
+                    gap(mut v, "g1", 28.0)
+                    heading_line(mut v, "notes-head", "Notes", c.notes.len())
+                    field(mut v, "note", "New note", s.form.note, .Fill, |move change| .Edit { field: .Note, change: move change })
+                    v.on_key(.Enter, ui.Mods {}, .AddNote)
+                    gap(mut v, "g2", 8.0)
+                    v.col("notes", ui.Box { w: .Fill }) { mut v =>
+                        for i in 0..c.notes.len() {
+                            v.row_ix(i, ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                                write_long(mut v, "text", c.notes[i], 14.0, INK, WORK_LINE_W)
+                                icon_button(mut v, "remove", "xmark", "Remove note", .RemoveNote { note: i }, FAINT, 11.0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The row that stays above the rest: the way back, the name, and deleting the client.
+fn client_head(s: State, c: Client, mut v: ui.View<Msg>) {
+    let inset = v.style(ui.Style { pad: ui.Insets { left: TOP_X, top: 0.0, right: if s.form.deleting { EDGE } else { TOP_X }, bottom: 0.0 } })
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: TOP_H + 8.0 }, gap: 10.0, align: .Center, style: inset }) { mut v =>
+        back_button("clients", .Home, mut v)
+        avatar(mut v, c, 36.0)
+        write(mut v, "title", shown_name(c), 20.0, ui.FACE_SEMIBOLD, INK)
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        if s.form.deleting {
+            write(mut v, "sure", if c.cases.is_empty() { "Delete this client?" } else { "Delete this client and ${plural(c.cases.len(), "case", "cases")}?" }, 13.5, ui.FACE_REGULAR, INK)
+            outline_button(mut v, "keep", "Cancel", .AskDelete { sure: false })
+            symbol_button(mut v, "delete", "trash", "Delete", RED, 120.0, .DeleteClient)
+        } else {
+            icon_button(mut v, "ask", "trash", "Delete client", .AskDelete { sure: true }, MUTED)
+        }
+    }
+}
+
+fn contact(s: State, c: Client, mut v: ui.View<Msg>) {
+    entry(mut v, "name", "Name", s.form.name, .Name)
+    entry(mut v, "phone", "Phone", s.form.phone, .Phone)
+    entry(mut v, "email", "Email", s.form.email, .Email)
+    entry(mut v, "address", "Address", s.form.address, .Address)
+    v.row("stage", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+        entry_label(mut v, "Stage")
+        let back = v.style(ui.Style { bg: .Some(rgb(WASH)), radius: 9.0, pad: ui.Insets.all(3.0) })
+        v.row("choices", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 2.0, style: back }) { mut v =>
+            for stage in stages() {
+                let here = c.stage == stage
+                let st = v.style(ui.Style {
+                    font: ui.Font.sized(13.0, if here { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }), color: .Some(rgb(if here { INK } else { MUTED }))
+                    bg: .Some(if here { rgb(0xFFFFFF) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if here { 0xFFFFFF } else { HOVER }))
+                    radius: 7.0, text_align: .Some(.Center), pad: ui.Insets.xy(4.0, 7.0)
+                })
+                v.button_box(stage.label(), stage.label(), .Fill, .Fill, st, .SetStage { stage })
+                v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        }
+    }
+}
+
+fn entry(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, what: Field) {
+    v.row(key, ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+        entry_label(mut v, label)
+        field(mut v, "field", label, f, .Fill, |move change| .Edit { field: what, change: move change })
+    }
+}
+
+fn entry_label(mut v: ui.View<Msg>, label: str) {
+    let st = v.style(ink("", 13.0, ui.FACE_REGULAR, MUTED))
+    v.text_box("label", label, .Fixed { pt: 60.0 }, .Hug, st)
+}
+
+fn heading_line(mut v: ui.View<Msg>, key: str, title: str, n: u64) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 8.0 }) { mut v =>
+        write(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, INK)
+        if n > 0 { write(mut v, "count", "$n", 14.0, ui.FACE_REGULAR, FAINT) }
+    }
+}
+
+fn saved_case(s: State, saved: SavedCase, mut v: ui.View<Msg>) {
+    let court = match s.court_by_key(saved.court) { .Some(i) => s.courts[i].name.clone(), .None => "" }
+    rule(mut v, "rule")
+    v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: 72.0 }, gap: 6.0, align: .Center }) { mut v =>
+        v.stack("case", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(0xFFFFFF)), hover_bg: .Some(rgb(SIDE)) })
+            v.button_box("open", saved.number, .Fill, .Fill, hit, .OpenSaved { court: saved.court.clone(), number: saved.number.clone() })
+            v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center }) { mut v =>
+                v.decorative()
+                v.col("names", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 23.0 }, gap: 10.0, align: .Center }) { mut v =>
+                        write(mut v, "number", saved.number, 14.5, ui.FACE_MEDIUM, LINK)
+                        one_line(mut v, "court", court, 14.0, ui.FACE_REGULAR, INK, 23.0)
+                    }
+                    one_line(mut v, "parties", versus(saved.case), 13.0, ui.FACE_REGULAR, MUTED, 21.0)
+                }
+                if !saved.judgment.is_empty() { v.system_symbol("file", "doc.text", 15.0, 13.0, ui.FACE_REGULAR, .Color { color: rgb(MUTED) }) }
+                stage(saved.case, 12.5, mut v)
+            }
+        }
+        icon_button(mut v, "remove", "xmark", "Remove case", .RemoveCase { court: saved.court.clone(), number: saved.number.clone() }, FAINT, 11.0)
+    }
+}

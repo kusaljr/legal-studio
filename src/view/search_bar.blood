@@ -1,0 +1,52 @@
+/// The search bar: the mudda number, the court button and Search.
+namespace legal_blood
+
+const BAR_H: f32 = 54.0
+const SEARCH_W: f32 = 88.0
+
+fn bar(s: State, mut v: ui.View<Msg>) {
+    let shell = v.style(ui.Style {
+        bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(0xD5D5D1)), border_w: 1.0, radius: BAR_H / 2.0
+        shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: 0.06, pad: ui.Insets { left: 18.0, top: 7.0, right: 7.0, bottom: 7.0 }
+    })
+    v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: BAR_H }, gap: 6.0, align: .Center, style: shell }) { mut v =>
+        v.key(.Enter, ui.Mods {}, .Submit)
+        v.system_symbol("glass", "magnifyingglass", 18.0, 16.0, ui.FACE_MEDIUM, .Color { color: rgb(FAINT) })
+        v.decorative()
+        // Without these, the field gets a gray fill of its own while it's hovered or focused.
+        let white = Option.Some(rgb(0xFFFFFF))
+        let typing = v.style(ui.Style { bg: white, hover_bg: white, pressed_bg: white, pad: ui.Insets.xy(6.0, 9.0), color: field_ink(s.number) })
+        v.text_field("number", "Mudda number, e.g. 079-CP-0123", s.number, .{
+            h: .Fixed { pt: 40.0 }, font: .Some(ui.Font.sized(16.5, ui.FACE_REGULAR)), style: typing
+        }, |move change| .Number { change: move change })
+        let rule = v.style(ui.Style { bg: .Some(rgb(LINE)) })
+        v.rect("rule", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 24.0 }, style: rule })
+        court_button(s, mut v)
+        dark_button(mut v, "go", "Search", SEARCH_W, .Submit)
+    }
+}
+
+fn court_button(s: State, mut v: ui.View<Msg>) {
+    let name = s.scope_name(s.scope)
+    let font = font_for(name, 13.5, ui.FACE_MEDIUM)
+    let w = std.num.min(v.measure_text(name, font) + 46.0, 270.0)
+    v.stack("court", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 40.0 } }) { mut v =>
+        let st = v.style(ui.Style {
+            font, color: .Some(rgb(INK)), bg: .Some(if s.picker { rgb(HOVER) } else { ui.Color.clear() })
+            hover_bg: .Some(rgb(HOVER)), pressed_bg: .Some(rgb(LINE)), radius: 20.0
+            pad: ui.Insets { left: 14.0, top: 10.0, right: 28.0, bottom: 8.0 }
+        })
+        v.button_box("open", name, .Fill, .Fill, st, .TogglePicker)
+        v.describe(if s.picker { ui.EXPANDED } else { 0u8 }, "")
+        let over = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 12.0, bottom: 0.0 } })
+        v.row("chevron", ui.Box { w: .Fill, h: .Fill, align: .Center, style: over }) { mut v =>
+            v.decorative()
+            v.spacer("push", .Fill, .Fill)
+            v.system_symbol("icon", "chevron.down", 12.0, 10.0, ui.FACE_MEDIUM, .Color { color: rgb(MUTED) })
+        }
+    }
+}
+
+fn problem_line(s: State, mut v: ui.View<Msg>) {
+    if !s.problem.is_empty() { write(mut v, "problem", s.problem, 13.5, ui.FACE_REGULAR, RED) }
+}

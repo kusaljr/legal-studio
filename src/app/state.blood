@@ -1,0 +1,163 @@
+/// What the app knows: the chosen courts, the searches and what came back, and the clients.
+namespace legal_blood
+
+@derive(Copy, Eq)
+pub enum Scope { All, Level { level: Level }, One { court: u64 } }
+
+pub struct Match { pub court: u64, pub case: Case }
+
+/// One search and everything the courts have said about it so far.
+pub struct Search {
+    pub number: str
+    pub scope: Scope
+    /// The courts asked, as indexes into `State.courts`.
+    pub asked: Vec<u64>
+    /// The ones to contact when this search next starts: all of them, or the failures on a retry.
+    pub todo: Vec<u64>
+    /// Kept in court order however the replies arrive.
+    pub found: Vec<Match> = []
+    pub missing: u64 = 0
+    pub failed: Vec<u64> = []
+    pub stopped: bool = false
+    /// The court whose case has its page open.
+    pub open: Option<u64> = .None
+    /// True for a saved case opened from its client's page, which asks the courts nothing.
+    pub saved: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum ReadStep { Closed, Loading, Ask, Checking, Fetching, Shown, Failed }
+
+/// The full judgment being opened beside a case, from its CAPTCHA to the page itself.
+pub struct Reading {
+    pub search: u64 = 0
+    pub court: u64 = 0
+    pub step: ReadStep = .Closed
+    pub captcha: ui.ImageId = ui.ImageId.none()
+    pub answer: ui.TextField = ui.TextField {}
+    pub problem: str = ""
+    pub file: str = ""
+    /// The court's own file, which is what gets saved.
+    pub source: str = ""
+}
+
+/// What the main loop should do next about the judgment.
+@derive(Copy, Eq)
+pub enum ReadJob {
+    Idle
+    /// Opens the saved copy, or asks for a CAPTCHA if it's gone.
+    Reopen
+    Ask
+    Answer
+    Running
+    Stop
+}
+
+/// Work for the main loop, which owns the network.
+@derive(Copy, Eq)
+pub enum Job { Idle, Start { search: u64 }, Running { search: u64 }, Stop }
+
+/// What the fields on a client's page hold.
+pub struct ClientForm {
+    pub name: ui.TextField = ui.TextField {}
+    pub phone: ui.TextField = ui.TextField {}
+    pub email: ui.TextField = ui.TextField {}
+    pub address: ui.TextField = ui.TextField {}
+    pub note: ui.TextField = ui.TextField {}
+    /// True while it asks whether to delete the client.
+    pub deleting: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Field { Name, Phone, Email, Address, Note }
+
+/// A client's card being dragged on the board.
+@derive(Copy)
+pub struct Drag {
+    /// False until the pointer has moved far enough to mean it.
+    pub on: bool = false
+    pub client: u64 = 0
+    /// The card's place on screen when the drag started.
+    pub from: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+}
+
+pub struct State {
+    pub courts: Vec<Court>
+    pub number: ui.TextField = ui.TextField {}
+    pub filter: ui.TextField = ui.TextField {}
+    pub scope: Scope = .All
+    pub picker: bool = false
+    pub problem: str = ""
+    pub searches: Vec<Search> = []
+    pub shown: Option<u64> = .None
+    pub job: Job = .Idle
+    pub reading: Reading = Reading {}
+    pub read_job: ReadJob = .Idle
+    pub book: Book = Book {}
+    /// The client whose page is open. A search that's shown covers it.
+    pub client: Option<u64> = .None
+    pub form: ClientForm = ClientForm {}
+    pub find: ui.TextField = ui.TextField {}
+    pub drag: Drag = Drag {}
+    /// True while a case's page lists the clients it could belong to.
+    pub choosing: bool = false
+    /// Ticks left until the clients are written to disk, or 0 when they already are.
+    pub unsaved: u64 = 0
+    /// Judgments to copy in or delete.
+    pub filings: Vec<Filing> = []
+    /// What went wrong with the clients' file.
+    pub trouble: str = ""
+}
+
+pub fn State.new() -> State { State { courts: all_courts() } }
+
+pub fn Search.replies(s: Search) -> u64 { s.found.len() + s.missing + s.failed.len() }
+
+pub fn State.is_running(s: State, search: u64) -> bool {
+    (s.job is .Running { search: n } && n == search) || (s.job is .Start { search: m } && m == search)
+}
+
+pub fn State.is_busy(s: State) -> bool { s.job is .Running { .. } || s.job is .Start { .. } }
+
+pub fn State.scope_name(s: State, scope: Scope) -> str {
+    match scope {
+        .All => "All courts"
+        .Level { level } => if level is .Supreme { "Supreme Court" } else { "All ${level.label()}" }
+        .One { court } => s.courts[court].name.clone()
+    }
+}
+
+/// True while the judgment panel belongs on the page for this case.
+pub fn State.is_reading(s: State, search: u64, court: u64) -> bool {
+    !(s.reading.step is .Closed) && s.reading.search == search && s.reading.court == court
+}
+
+/// True while the document itself is on screen.
+pub fn State.shows_judgment(s: State) -> bool {
+    let at = s.shown ?? return false
+    let court = s.searches[at].open ?? return false
+    s.reading.step is .Shown && s.is_reading(at, court)
+}
+
+/// The position of the client whose page is open.
+pub fn State.open_client(s: State) -> Option<u64> { s.book.at(s.client ?? return .None) }
+
+/// Where the case on screen, or any other match, is saved.
+pub fn State.saved_at(s: State, search: u64, court: u64) -> Option<Spot> {
+    s.book.spot(s.courts[court].key(), s.searches[search].number)
+}
+
+pub fn State.court_by_key(s: State, key: str) -> Option<u64> {
+    for i in 0..s.courts.len() { if s.courts[i].key() == key { return .Some(i) } }
+    .None
+}
+
+/// The ids of the clients a column shows, top to bottom.
+pub fn State.column(s: State, stage: Stage) -> Vec<u64> {
+    let wanted = lowered(ascii_digits(s.find.value.trim()))
+    let out: Vec<u64> = []
+    for c in s.book.clients { if c.stage == stage && c.matches(wanted) { out.push(c.id) } }
+    out
+}

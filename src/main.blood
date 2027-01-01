@@ -1,0 +1,82 @@
+/// Opens the window and runs the app until it closes.
+namespace legal_blood
+
+/// `Probe` is a hidden window used only to measure the display before `Main` opens.
+@derive(Copy, Eq)
+enum Win { Probe, Main }
+
+fn window_spec(area: ui.Rect, visible: bool) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size.new(area.w, area.h)
+            initial_origin: .Some(ui.app.Point.new(area.x, area.y))
+            min: .Some(ui.app.Size.new(1060.0, 560.0))
+            visible
+        }
+        theme: .Light
+        capacity: 65536
+    }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host, PageHost } {
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        for (face, weight) in nepali_faces() { r.font(face, NEPALI_FONT, weight) }
+        let s = State.new()
+        let store = Store { folder: store_folder() }
+        let Loaded { book, trouble } = store.load()
+        s.book = move book
+        s.trouble = move trouble
+        let lookup = Lookup.idle()
+        defer lookup.close()
+        let folder = try { std.r#test.TempDir.with_prefix("legal-blood-")? } catch { std.sys.IoError { .. } => return 3 }
+        defer folder.close_quiet()
+        let clerk = Clerk.new(folder.path())
+        defer clerk.close()
+        defer PageHost.hide()
+        let area = ui.Rect.new(0.0, 0.0, 960.0, 640.0)
+        let measured = false
+        let greeted = false
+        while r.next(
+            mut s,
+            |s, mut shell| {
+                if measured {
+                    shell.window_with(Win.Main, "Legal Blood", window_spec(area, true))
+                } else {
+                    shell.window_with(Win.Probe, "Legal Blood", window_spec(area, false))
+                }
+                if !(s.job is .Idle) || !(s.read_job is .Idle) || s.unsaved > 0 { shell.every("poll", std.time.millis(80), .Tick) }
+            },
+            |_id, s, mut v| draw(s, mut v),
+            on,
+        ) {
+            if r.has_open_error(Win.Probe) || r.has_open_error(Win.Main) { return 2 }
+            if !measured {
+                // The visible area leaves out the menu bar and the Dock.
+                let _ = r.with_window(Win.Probe, |mut w| {
+                    if w.window_display() is .Some(display) { area = display.visible_rect() }
+                })
+                measured = true
+                r.wake_now()
+                continue
+            }
+            if !greeted && r.is_open(Win.Main) { greeted = r.send(mut s, Win.Main, .Home, on) }
+            for msg in move work(mut s, mut lookup) { let _ = r.send(mut s, Win.Main, move msg, on) }
+            if read_work(mut s, mut clerk, store) is .Some(news) {
+                let msg = Msg.Read { news: news.clone() }
+                if news is .Captcha { path } {
+                    let _ = r.with_window(Win.Main, |mut w| {
+                        let image = upload_captcha(mut w, s.reading.captcha, path)
+                        if !image.is_none() { msg = .Drawn { image } }
+                    })
+                }
+                let _ = r.send(mut s, Win.Main, move msg, on)
+            }
+            store_work(mut s, store)
+            place_page(s, r.window_handle(Win.Main), r.window(Win.Main) ?? ui.WindowInfo {})
+        }
+        store_work(mut s, store, true)
+        0
+    }
+}

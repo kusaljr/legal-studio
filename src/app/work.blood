@@ -1,0 +1,85 @@
+/// The work outside the window that `on` asks for: the network, and the clients on disk.
+namespace legal_blood
+
+/// Carries out the work `on` asked for. Returns the messages to send back.
+fn work(mut s: State, mut lookup: Lookup) -> Vec<Msg> needs { std.sys.Process } {
+    let out: Vec<Msg> = []
+    match s.job {
+        .Idle => {}
+        .Start { search } => {
+            lookup.begin(s.searches[search].number, s.searches[search].todo)
+            s.job = .Running { search }
+        }
+        .Stop => {
+            lookup.stop()
+            out.push(.Finished)
+        }
+        .Running { search } => {
+            for reply in move lookup.poll() { out.push(.Replied { search, reply: move reply }) }
+            if lookup.is_done() { out.push(.Finished) }
+        }
+    }
+    out
+}
+
+/// The same for the full judgment. A CAPTCHA comes back as `News.Captcha`, for the window to draw.
+fn read_work(mut s: State, mut clerk: Clerk, store: Store) -> Option<News> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    match s.read_job {
+        .Idle => .None
+        .Stop => {
+            clerk.stop()
+            s.read_job = .Idle
+            .None
+        }
+        .Reopen => {
+            let file = saved_file(s, s.reading.search, s.reading.court)
+            if clerk.reopen(store.judgment_path(file)) {
+                s.read_job = .Running
+                s.reading.step = .Fetching
+                return clerk.open_file()
+            }
+            set_judgment(mut s, s.courts[s.reading.court].key(), s.searches[s.reading.search].number.clone(), "")
+            s.read_job = .Ask
+            .None
+        }
+        .Ask => {
+            let started = clerk.ask(s.courts[s.reading.court], s.searches[s.reading.search].number)
+            s.read_job = .Running
+            if started { .None } else { .Some(.NoAnswer) }
+        }
+        .Answer => {
+            let started = clerk.answer(s.reading.answer.value.trim())
+            s.read_job = .Running
+            if started { .None } else { .Some(.NoAnswer) }
+        }
+        .Running => clerk.poll()
+    }
+}
+
+fn set_judgment(mut s: State, court: str, number: str, file: str) {
+    let spot = s.book.spot(court, number) ?? return
+    s.book.clients[spot.client].cases[spot.case].judgment = file.clone()
+    touch(mut s)
+}
+
+/// Copies and deletes judgments, then writes the clients once they've been left alone for a moment.
+fn store_work(mut s: State, store: Store, now: bool = false) needs { std.sys.Fs } {
+    while !s.filings.is_empty() {
+        let filing = s.filings.remove(0) ?? break
+        match filing {
+            .Drop { file } => store.drop_judgment(file)
+            .Keep { court, number, from } => {
+                let file = store.keep_judgment(court, number, from)
+                if file.is_empty() { s.trouble = "Couldn't save the फैसला" } else { set_judgment(mut s, court, number, file) }
+            }
+        }
+    }
+    if s.unsaved == 0 || s.unsaved > 1 && !now { return }
+    s.unsaved = 0
+    let failed = "Couldn't save the clients"
+    if store.write(s.book) {
+        if s.trouble == failed { s.trouble = "" }
+    } else if s.trouble.is_empty() {
+        s.trouble = failed
+    }
+}

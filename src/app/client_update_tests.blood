@@ -1,0 +1,91 @@
+namespace legal_blood
+
+/// A state with one search whose only match, at court 1, is open.
+fn with_open_case() -> State {
+    let s = State.new()
+    s.number.set("079-CP-0123")
+    send(mut s, .Submit)
+    s.job = .Running { search: 0 }
+    send(mut s, .Replied { search: 0, reply: Reply { court: 1, answer: .Found { case: Case { number: "079-CP-0123", decided: "2080-02-16", plaintiffs: ["राम"], defendants: ["श्याम"] } } } })
+    send(mut s, .Finished)
+    s
+}
+
+fn show_judgment(mut s: State) {
+    send(mut s, .OpenJudgment)
+    send(mut s, .Read { news: .Ready { path: "/tmp/a.html", source: "/tmp/a.doc" } })
+}
+
+test "saving a case adds its client, and opening it again asks no court" {
+    let s = with_open_case()
+    send(mut s, .SaveCase)
+    assert s.book.clients.len() == 1
+    assert s.unsaved > 0
+    assert s.saved_at(0, 1).is_some()
+
+    send(mut s, .Home)
+    send(mut s, .OpenClient { client: 1 })
+    assert s.form.name.value == "राम"
+    let key = s.courts[1].key()
+    send(mut s, .OpenSaved { court: key.clone(), number: "079-CP-0123" })
+    assert s.job is .Idle
+    assert s.shown == Option.Some(1u64)
+    send(mut s, .CloseCase)
+    assert s.shown.is_none()
+    assert s.open_client() == Option.Some(0u64)
+    send(mut s, .OpenSaved { court: key, number: "079-CP-0123" })
+    assert s.searches.len() == 2
+    assert recent_searches(s) == [0]
+}
+
+test "a judgment is kept whichever comes first, saving or opening it" {
+    let a = with_open_case()
+    send(mut a, .SaveCase)
+    show_judgment(mut a)
+    let b = with_open_case()
+    show_judgment(mut b)
+    assert b.filings.is_empty()
+    send(mut b, .SaveCase)
+    assert a.filings == b.filings
+    assert a.filings.len() == 1
+
+    a.book.clients[0].cases[0].judgment = "kept.doc"
+    send(mut a, .CloseJudgment)
+    a.read_job = .Idle
+    send(mut a, .OpenJudgment)
+    assert a.read_job is .Reopen
+    send(mut a, .RemoveCase { court: a.courts[1].key(), number: "079-CP-0123" })
+    assert a.filings[1] == Filing.Drop { file: "kept.doc" }
+    assert a.book.clients.is_empty()
+}
+
+test "a later search brings a saved case up to date" {
+    let s = with_open_case()
+    send(mut s, .SaveCase)
+    s.unsaved = 0
+    let fresh = Case { number: "079-CP-0123", status: "नयाँ", plaintiffs: ["राम"] }
+    send(mut s, .Replied { search: 0, reply: Reply { court: 1, answer: .Found { case: fresh } } })
+    assert s.book.clients[0].cases[0].case.status == "नयाँ"
+    assert s.unsaved > 0
+}
+
+test "a new client is kept only once something's filled in" {
+    let s = State.new()
+    send(mut s, .NewClient)
+    assert s.open_client().is_some()
+    send(mut s, .Home)
+    assert s.book.clients.is_empty()
+
+    send(mut s, .NewClient)
+    s.form.note.set("  calls on Sunday ")
+    send(mut s, .AddNote)
+    send(mut s, .Home)
+    assert s.book.clients.len() == 1
+    assert s.book.clients[0].notes == ["calls on Sunday"]
+
+    send(mut s, .OpenClient { client: s.book.clients[0].id })
+    send(mut s, .AskDelete { sure: true })
+    send(mut s, .DeleteClient)
+    assert s.book.clients.is_empty()
+    assert s.client.is_none()
+}

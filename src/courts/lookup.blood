@@ -1,0 +1,150 @@
+/// Asks the court websites about a case, a few courts at a time, without blocking the window.
+namespace legal_blood
+
+const SITE: str = "https://supremecourt.gov.np"
+
+/// The sites are small public servers, so this stays low on purpose.
+const MAX_AT_ONCE: u64 = 4
+const NO_WAIT: u64 = 0
+
+@derive(Copy)
+priv enum Step {
+    /// The reply is the case itself.
+    Case
+    /// The Supreme Court answers with a list first; the case is one link further.
+    SupremeList
+}
+
+priv struct Request { court: u64, step: Step, child: std.sys.IoChild, page: std.bytes.Bytes }
+
+/// The courts still to ask and the requests in flight for one search.
+pub struct Lookup { priv number: str, priv courts: Vec<Court>, priv waiting: Vec<u64>, priv active: Vec<Request> }
+
+pub struct Reply { pub court: u64, pub answer: Answer }
+
+pub fn Lookup.idle() -> Lookup {
+    Lookup { number: "", courts: all_courts(), waiting: [], active: [] }
+}
+
+/// Drops any earlier search and queues a new one. `courts` holds indexes into `all_courts()`.
+pub fn Lookup.begin(mut l: Lookup, number: str, courts: Vec<u64>) needs { std.sys.Process } {
+    l.stop()
+    l.number = number.clone()
+    l.waiting = courts.clone()
+    l.waiting.reverse()
+}
+
+pub fn Lookup.is_done(l: Lookup) -> bool { l.waiting.is_empty() && l.active.is_empty() }
+
+fn curl() -> std.sys.Command {
+    let cmd = std.sys.command("/usr/bin/curl")
+    std.sys.arg(mut cmd, "-q")
+    add_args(mut cmd, polite())
+    cmd
+}
+
+/// Flags every request needs, including the one after `--next`, which starts from a clean slate.
+/// One of the servers behind the site often answers 502 for a few seconds, so curl waits 1, 2, 4
+/// and then 8 seconds between tries before giving up.
+fn polite() -> Vec<str> {
+    ["--silent", "--fail", "--proto", "=https", "--connect-timeout", "15", "--max-time", "45", "--retry", "4"]
+}
+
+fn add_args(mut cmd: std.sys.Command, args: Vec<str>) {
+    for a in args { std.sys.arg(mut cmd, a) }
+}
+
+/// The request for one court. Every value goes to `curl` as its own argument, never through a shell.
+pub fn court_command(court: Court, number: str) -> std.sys.Command {
+    let cmd = curl()
+    match court.level {
+        .District => add_args(mut cmd, [
+            "--data-urlencode", "mudda_no=$number", "--data-urlencode", "submit=खोज्नु होस्"
+            "$SITE/weekly_dainik/pesi/case_process_detail/${court.id}"
+        ])
+        .Supreme => add_args(mut cmd, [
+            "--data", "mode=show&list=list&syy=&smm=&sdd=&tyy=&tmm=&tdd=", "--data-urlencode", "regno=$number"
+            "$SITE/lic/sys.php?d=reports&f=case_details"
+        ])
+        .High => {
+            // The first request picks the court for this session; `--cookie ""` carries it to the second,
+            // and `--fail-early` keeps the second from going out without a court.
+            add_args(mut cmd, [
+                "--fail-early", "--cookie", "", "--output", "/dev/null", "$SITE/appeal/syspublic.php?d=reports&f=courtselect&courtid=${court.id}"
+                "--next"
+            ])
+            add_args(mut cmd, polite())
+            add_args(mut cmd, [
+                "--cookie", "", "--data", "mode=show&syy=&smm=&sdd=", "--data-urlencode", "regno=$number"
+                "$SITE/appeal/syspublic.php?d=reports&f=case_details"
+            ])
+        }
+    }
+    cmd
+}
+
+fn supreme_detail_command(id: str) -> std.sys.Command {
+    let cmd = curl()
+    add_args(mut cmd, ["$SITE/lic/sys.php?d=reports&f=case_details&num=1&mode=view&caseno=$id"])
+    cmd
+}
+
+fn start(mut l: Lookup, court: u64, step: Step, cmd: std.sys.Command) -> bool needs { std.sys.Process } {
+    let child = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? } catch { std.sys.IoError { .. } => return false }
+    child.close_stdin()
+    l.active.push(Request { court, step, child: move child, page: std.bytes.Bytes.new() })
+    true
+}
+
+fn drain(mut r: Request) {
+    loop {
+        let n = r.child.read_stdout_within(mut r.page, NO_WAIT) ?? 0
+        if n == 0 { break }
+    }
+}
+
+/// Starts what it can, collects finished replies and returns straight away.
+pub fn Lookup.poll(mut l: Lookup) -> Vec<Reply> needs { std.sys.Process } {
+    let replies: Vec<Reply> = []
+    while l.active.len() < MAX_AT_ONCE && !l.waiting.is_empty() {
+        let court = l.waiting.pop() ?? break
+        let step: Step = if l.courts[court].level is .Supreme { .SupremeList } else { .Case }
+        let cmd = court_command(l.courts[court], l.number)
+        if !start(mut l, court, step, cmd) { replies.push(Reply { court, answer: .Unreadable }) }
+    }
+    let i: u64 = 0
+    while i < l.active.len() {
+        // Ask whether it ended before reading, so nothing written at the last moment is missed.
+        let ended = l.active[i].child.try_wait() ?? .None
+        drain(mut l.active[i])
+        if ended.is_none() {
+            i += 1
+            continue
+        }
+        let Request { court, step, child, page } = l.active.swap_remove(i) ?? break
+        let _ = try child.close_exit()
+        let text = page.to_str() ?? ""
+        if step is .SupremeList && supreme_case_id(text) is .Some(id) {
+            if !start(mut l, court, .Case, supreme_detail_command(id)) {
+                replies.push(Reply { court, answer: .Unreadable })
+            }
+            continue
+        }
+        replies.push(Reply { court, answer: read_answer(text, l.courts[court].level, l.number) })
+    }
+    replies
+}
+
+/// Ends every request in flight.
+pub fn Lookup.stop(mut l: Lookup) needs { std.sys.Process } {
+    l.waiting.clear()
+    while !l.active.is_empty() {
+        let Request { child, .. } = l.active.swap_remove(0) ?? break
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+pub fn Lookup.close(move l: Lookup) needs { std.sys.Process } {
+    let Lookup { active, .. } = move l
+    for request in move active { std.sys.IoChild.abort(move request.child) }
+}

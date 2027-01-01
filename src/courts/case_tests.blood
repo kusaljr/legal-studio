@@ -1,0 +1,88 @@
+namespace legal_blood
+
+// Made-up cases in the same markup the court websites use.
+const DISTRICT_PAGE: str = """
+    <form action="pesi/case_process_detail/39"><table><tr><td>मुद्दा न:</td></tr></table></form>
+    <h2>मुद्दा ०७९-CP-०००१-बिवरण</h2><h2>||&nbsp;रजिष्ट्रेशन नं : 39-079-00001</h2>
+    <dl><dt>दर्ता मिति :</dt><dd>२०७९-०४-१०</dd><dt>मुद्दाको किसिम : </dt><dd>लेनदेन</dd><dt>मुद्दाको बिषय :</dt><dd>लेनदेन रकम</dd></dl>
+    <dl><dt>मुद्दाको स्थिति: </dt><dd>फैसला >> दाबी पुग्ने </dd><dt>फैसला मिति: </dt><dd> २०८०-१२-१२ </dd><dt>फैसला गर्ने मा. न्यायाधीश:</dt><dd>श्री न्यायाधीश एक</dd></dl>
+    <table><tr><th><h4>वादी/प्रतिवादीको विवरण</h4></th></tr><tr>
+    <th><table><tr><th colspan="2">वादीहरु </th></tr><tr><th>नाम:</th><th>ठेगाना</th></tr><tr><td>राम उदाहरण</td><td>काठमाडौं</td></tr></table></th>
+    <th><table><tr><th colspan="2">प्रतिवादीहरु </th></tr><tr><th>नाम:</th><th>ठेगाना</th></tr><tr><td>श्याम नमुना</td><td>ललितपुर</td></tr><tr><td>हरि नमुना</td><td></td></tr></table></th></tr></table>
+    <table><tr><th><h4>पेशी विवरण</h4></th></tr><tr><th><table><tr><th>पेशी मिति</th><th>पेशी प्रकार</th><th>फाटँ</th><th>मा . न्यायाधीश</th><th>आदेश/फैसला</th></tr>
+    <tr><td>२०८०-१२-१२</td><td>साप्ताहिक</td><td>फाँट १</td><td>श्री न्यायाधीश एक</td><td>फैसला</td></tr></table></th></tr></table>
+    """
+
+const SUPREME_PAGE: str = """
+    <title>Case Process Details</title><!-- <table><tr><td>hidden</td></tr></table> --><table>
+    <tr><td>&#2342;&#2352;&#2381;&#2340;&#2366; &#2344;&#2305; . :</td><td>079-WO-0001</td><td>दर्ता मिती:</td><td>२०७९।०४।३०</td></tr>
+    <tr><td>रुजु मिती:</td><td>२०७९।०४।३०</td><td>र.नंः</td><td>01-079-00001</td></tr>
+    <tr><td>मुद्दाको किसिम:</td><td>रिट निवेदन</td><td>मुद्दा:</td><td>उत्प्रेषण</td></tr>
+    <tr><td>मुद्दाको स्थिती: <br/></td><td>फैसला<br>मिती:२०८०।०३।२१</td><td colspan="2"></td></tr>
+    <tr><td colspan="4">वादी प्रतिवादी को विवरण</td></tr>
+    <tr><td>वादीहरु :</td><td colspan="3">राम उदाहरण</td></tr><tr><td>प्रतिवादीहरु :</td><td colspan="3">नमुना कार्यालय</td></tr>
+    <tr><td colspan="4">पेशी को विवरण</td></tr><tr><td colspan="4"><table>
+    <tr><td>सुनवाइ मिती</td><td>न्यायाधीशहरू</td><td>मुद्दाको स्थिती</td><td>आदेश /फैसलाको किसिम</td></tr>
+    <tr><td>२०८०।०३।२१</td><td>श्री एक<br>श्री दुई</td><td>फैसला</td><td>परमादेश जारी</td></tr></table></td></tr></table>
+    """
+
+test "a high court asking for the date means it has no such case" {
+    let page = "<td>&#2325;&#2371;&#2346;&#2351;&#2366; तपाईंको दर्ता मिती राम्रोसँग टाइप गर्नुहोस्</td>"
+    assert read_answer(page, .High, "079-CP-9999") is .Missing
+}
+
+test "an appeal's decision isn't mixed up with the trial court's" {
+    let fields = "<tr><td>दर्ता नं . :</td><td>079-CP-0001</td><td>दर्ता मिति:</td><td>२०७९।०५।१४</td></tr>"
+    let trial = "<tr><td>शुरु अदालत वा निकायको व्यहोरा</td></tr><tr><td>सुरु अदालत वा निकायको नाम :</td><td>नमुना जिल्ला अदालत</td></tr><tr><td>फैसला मिति :</td><td>२०७९/३/२३</td></tr>"
+    let title = "<p>मुद्दाको प्रकृया</p>"
+    let pending = "$title<table>$fields<tr><td>मुद्दाको स्थिती:</td><td>चालु</td></tr>$trial</table>"
+    let .Found { case: a } = read_answer(pending, .High, "079-CP-0001") else { assert false; return }
+    assert a.decided == ""
+    assert a.trial_decided == "2079-03-23"
+    assert a.trial_court == "नमुना जिल्ला अदालत"
+
+    let decided = "$title<table>$fields<tr><td>मुद्दाको स्थिती:</td><td>फैसला 2080/02/16</td></tr>$trial</table>"
+    let .Found { case: b } = read_answer(decided, .High, "079-CP-0001") else { assert false; return }
+    assert b.decided == "2080-02-16"
+    assert b.status == "फैसला"
+}
+
+test "a district page is read" {
+    let .Found { case: c } = read_answer(DISTRICT_PAGE, .District, "079-CP-0001") else { assert false; return }
+    assert c.registered == "2079-04-10"
+    assert c.registration == "39-079-00001"
+    assert c.kind == "लेनदेन"
+    assert c.status == "फैसला >> दाबी पुग्ने"
+    assert c.decided == "2080-12-12"
+    assert c.judge == "श्री न्यायाधीश एक"
+    assert c.plaintiffs == ["राम उदाहरण"]
+    assert c.defendants == ["श्याम नमुना", "हरि नमुना"]
+    assert c.hearings.len() == 1
+    assert c.hearings[0].judge == "श्री न्यायाधीश एक"
+    assert c.hearings[0].outcome == "फैसला"
+}
+
+test "a supreme court page is read" {
+    let .Found { case: c } = read_answer(SUPREME_PAGE, .Supreme, "079-WO-0001") else { assert false; return }
+    assert c.registered == "2079-04-30"
+    assert c.subject == "उत्प्रेषण"
+    assert c.status == "फैसला"
+    assert c.decided == "2080-03-21"
+    assert c.plaintiffs == ["राम उदाहरण"]
+    assert c.hearings.len() == 1
+    assert c.hearings[0].judge == "श्री एक श्री दुई"
+    assert c.hearings[0].outcome == "फैसला · परमादेश जारी"
+}
+
+test "no match and broken replies are told apart" {
+    assert read_answer("<form action=\"case_process_detail/39\"></form>", .District, "x") is .Missing
+    assert read_answer("कुनै मुद्दा भेटिएन", .High, "x") is .Missing
+    assert read_answer("&#2349;&#2375;&#2335;&#2367;&#2319;&#2344;", .High, "x") is .Missing
+    assert read_answer("Total 0 Records Found", .Supreme, "x") is .Missing
+    for level in [Level.Supreme, Level.High, Level.District] {
+        assert read_answer("", level, "x") is .Unreadable
+        assert read_answer("<html>503 Service Unavailable</html>", level, "x") is .Unreadable
+    }
+    assert supreme_case_id("<a href=\"sys.php?mode=view&caseno=42\">") == Option.Some("42")
+    assert supreme_case_id("nothing").is_none()
+}

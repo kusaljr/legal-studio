@@ -1,0 +1,160 @@
+/// The lawyer's clients, in the order the board shows them, and the cases saved for each.
+namespace legal_blood
+
+@derive(Copy, Eq, std.Json)
+pub enum Stage { New, Active, Closed }
+
+pub fn stages() -> [Stage; 3] { [.New, .Active, .Closed] }
+
+pub fn Stage.label(stage: Stage) -> str {
+    match stage {
+        .New => "New"
+        .Active => "Active"
+        .Closed => "Closed"
+    }
+}
+
+/// A case as the court last published it. `court` is a `Court.key()` and `number` the one searched for.
+@derive(std.Json)
+pub struct SavedCase {
+    pub court: str
+    pub number: str
+    pub case: Case
+    /// The saved judgment's file name, or `""`.
+    @std.Json(omit_empty) pub judgment: str = ""
+}
+
+@derive(std.Json)
+pub struct Client {
+    pub id: u64
+    /// Added by saving a case, and not edited since.
+    pub auto: bool = false
+    @std.Json(omit_empty) pub name: str = ""
+    @std.Json(omit_empty) pub phone: str = ""
+    @std.Json(omit_empty) pub email: str = ""
+    @std.Json(omit_empty) pub address: str = ""
+    pub stage: Stage = .New
+    @std.Json(omit_empty) pub notes: Vec<str> = []
+    @std.Json(omit_empty) pub cases: Vec<SavedCase> = []
+}
+
+/// Everything that's kept on disk.
+@derive(std.Json)
+pub struct Book {
+    pub next_id: u64 = 1
+    pub clients: Vec<Client> = []
+}
+
+/// Where a saved case is: the positions of its client and of the case among theirs.
+@derive(Copy, Eq)
+pub struct Spot { pub client: u64, pub case: u64 }
+
+/// Names a court the same way in every version of the app.
+pub fn Court.key(c: Court) -> str {
+    match c.level {
+        .Supreme => "supreme"
+        .High => "high-${c.id}"
+        .District => "district-${c.id}"
+    }
+}
+
+pub fn Book.at(b: Book, id: u64) -> Option<u64> {
+    for i in 0..b.clients.len() { if b.clients[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Book.named(b: Book, name: str) -> Option<u64> {
+    for i in 0..b.clients.len() { if b.clients[i].name == name { return .Some(i) } }
+    .None
+}
+
+pub fn Book.spot(b: Book, court: str, number: str) -> Option<Spot> {
+    for i in 0..b.clients.len() {
+        for k in 0..b.clients[i].cases.len() {
+            if b.clients[i].cases[k].court == court && b.clients[i].cases[k].number == number { return .Some(Spot { client: i, case: k }) }
+        }
+    }
+    .None
+}
+
+/// Adds a client at the top of the board's first column and returns its id.
+pub fn Book.add(mut b: Book, name: str) -> u64 {
+    let id = b.next_id
+    b.next_id += 1
+    b.clients.insert(0, Client { id, name: name.clone() }) ?? ()
+    id
+}
+
+/// The client a case belongs to when nobody has said: its first party, or the other side's when the
+/// government brought it.
+pub fn client_name(c: Case) -> str {
+    for name in c.plaintiffs { if !name.contains("नेपाल सरकार") { return name.clone() } }
+    if !c.defendants.is_empty() { return c.defendants[0].clone() }
+    if !c.plaintiffs.is_empty() { return c.plaintiffs[0].clone() }
+    c.number.clone()
+}
+
+/// Adds the client saving a case calls for, in the same column as the one at `beside`.
+fn Book.add_auto(mut b: Book, name: str, beside: Option<u64>) -> u64 {
+    let id = b.add(name)
+    b.clients[0].auto = true
+    if beside is .Some(at) { b.clients[0].stage = b.clients[at + 1].stage }
+    id
+}
+
+/// Saves a case for the client its first party names, who is added if need be.
+pub fn Book.save_case(mut b: Book, move saved: SavedCase) {
+    if b.spot(saved.court, saved.number).is_some() { return }
+    let name = client_name(saved.case)
+    let id = match b.named(name) { .Some(i) => b.clients[i].id, .None => b.add_auto(name, .None) }
+    let at = b.at(id) ?? return
+    b.clients[at].cases.push(move saved)
+}
+
+/// Takes a case off its client, who goes too if there was nothing more to them.
+pub fn Book.take_case(mut b: Book, court: str, number: str) -> Option<SavedCase> {
+    let spot = b.spot(court, number) ?? return .None
+    let saved = b.clients[spot.client].cases.remove(spot.case) ?? return .None
+    if b.clients[spot.client].auto && b.clients[spot.client].is_blank() { let _ = try b.clients.remove(spot.client) }
+    .Some(move saved)
+}
+
+/// Moves a case to another client.
+pub fn Book.give_case(mut b: Book, court: str, number: str, to: u64) {
+    let spot = b.spot(court, number) ?? return
+    if b.clients[spot.client].id == to || b.at(to).is_none() { return }
+    let saved = b.take_case(court, number) ?? return
+    let at = b.at(to) ?? return
+    b.clients[at].cases.push(move saved)
+}
+
+/// Makes the party called `name` the client of a case.
+pub fn Book.give_case_to_party(mut b: Book, court: str, number: str, name: str) {
+    let spot = b.spot(court, number) ?? return
+    let to = match b.named(name) { .Some(i) => b.clients[i].id, .None => b.add_auto(name, .Some(spot.client)) }
+    b.give_case(court, number, to)
+}
+
+/// True for a client with nothing but a name.
+pub fn Client.is_blank(c: Client) -> bool {
+    c.cases.is_empty() && c.notes.is_empty() && c.phone.is_empty() && c.email.is_empty() && c.address.is_empty()
+}
+
+/// Puts a client in a column, just above `before` or else at the bottom.
+pub fn Book.move_client(mut b: Book, id: u64, stage: Stage, before: Option<u64>) {
+    if before == .Some(id) { return }
+    let from = b.at(id) ?? return
+    let client = b.clients.remove(from) ?? return
+    client.stage = stage
+    let to = b.clients.len()
+    if before is .Some(other) { to = b.at(other) ?? to }
+    b.clients.insert(to, move client) ?? ()
+}
+
+/// True when `wanted`, already lowercase, is in a client's name, contact details or cases.
+pub fn Client.matches(c: Client, wanted: str) -> bool {
+    if wanted.is_empty() || lowered(c.name).contains(wanted) { return true }
+    if ascii_digits(c.phone).contains(wanted) || lowered(c.email).contains(wanted) || lowered(c.address).contains(wanted) { return true }
+    for saved in c.cases { if lowered(saved.number).contains(wanted) { return true } }
+    false
+}

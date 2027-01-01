@@ -1,0 +1,16 @@
+/// Turns what someone types into the case number the court websites expect.
+namespace legal_blood
+
+/// `79-cp-123` and `०७९-CP-०१२३` both become `079-CP-0123`. `.None` if it isn't a case number.
+pub fn parse_number(text: str) -> Option<str> {
+    let plain = upper(ascii_digits(text)).replace(" ", "").replace("/", "-").replace("–", "-")
+    let parts = plain.split("-")
+    if parts.len() != 3 { return .None }
+    let kind = parts[1]
+    if !is_digits(parts[0]) || !is_digits(parts[2]) { return .None }
+    if parts[0].len() > 4 || parts[2].len() > 6 || kind.is_empty() || kind.len() > 12 { return .None }
+    for i in 0..kind.len() {
+        if kind.byte(i) < 128 && !is_alnum(kind.byte(i)) { return .None }
+    }
+    .Some("${pad(parts[0], 3)}-$kind-${pad(parts[2], 4)}")
+}

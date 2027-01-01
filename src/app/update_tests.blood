@@ -1,0 +1,121 @@
+namespace legal_blood
+
+fn send(mut s: State, move msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    on(mut s, move msg, mut cmds)
+}
+
+test "a number alone searches every court" {
+    let s = State.new()
+    s.number.set("079-CP-0123")
+    send(mut s, .Submit)
+    assert s.searches[0].asked.len() == 96
+
+    send(mut s, .Pick { scope: .Level { level: .High } })
+    send(mut s, .Submit)
+    assert s.searches[1].asked.len() == 18
+}
+
+test "something that isn't a case number is refused" {
+    let s = State.new()
+    s.number.set("hello")
+    send(mut s, .Submit)
+    assert s.searches.is_empty()
+    assert !s.problem.is_empty()
+}
+
+test "a new search takes over from a running one" {
+    let s = State.new()
+    s.number.set("079-CP-0123")
+    send(mut s, .Submit)
+    s.job = .Running { search: 0 }
+    s.number.set("080-CP-0010")
+    send(mut s, .Submit)
+    assert s.searches[0].stopped
+    assert !s.searches[1].stopped
+    assert s.job == Job.Start { search: 1 }
+}
+
+test "replies are kept in court order and failures can be retried" {
+    let s = State.new()
+    s.number.set("079-CP-0123")
+    send(mut s, .Submit)
+    s.job = .Running { search: 0 }
+    send(mut s, .Replied { search: 0, reply: Reply { court: 50, answer: .Found { case: Case {} } } })
+    send(mut s, .Replied { search: 0, reply: Reply { court: 0, answer: .Found { case: Case {} } } })
+    send(mut s, .Replied { search: 0, reply: Reply { court: 30, answer: .Missing } })
+    send(mut s, .Replied { search: 0, reply: Reply { court: 31, answer: .Unreadable } })
+    assert s.searches[0].found[0].court == 0
+    assert s.searches[0].found[1].court == 50
+    assert s.searches[0].replies() == 4
+    send(mut s, .Finished)
+    assert s.job is .Idle
+
+    send(mut s, .Retry)
+    assert s.job == Job.Start { search: 0 }
+    assert s.searches[0].todo == [31]
+    assert s.searches[0].failed.is_empty()
+    assert s.searches[0].found.len() == 2
+}
+
+test "a single match stays in the list when a court didn't answer" {
+    let s = State.new()
+    s.number.set("079-WO-0001")
+    send(mut s, .Submit)
+    s.job = .Running { search: 0 }
+    send(mut s, .Replied { search: 0, reply: Reply { court: 0, answer: .Found { case: Case {} } } })
+    send(mut s, .Replied { search: 0, reply: Reply { court: 30, answer: .Unreadable } })
+    send(mut s, .Finished)
+    assert s.searches[0].open.is_none()
+}
+
+test "a single match opens by itself" {
+    let s = State.new()
+    s.number.set("079-WO-0001")
+    send(mut s, .Submit)
+    s.job = .Running { search: 0 }
+    send(mut s, .Replied { search: 0, reply: Reply { court: 0, answer: .Found { case: Case {} } } })
+    send(mut s, .Finished)
+    assert s.searches[0].open == Option.Some(0u64)
+}
+
+test "opening a judgment goes through its CAPTCHA" {
+    let s = State.new()
+    s.number.set("079-CP-0123")
+    send(mut s, .Submit)
+    send(mut s, .Replied { search: 0, reply: Reply { court: 1, answer: .Found { case: Case { decided: "2080-02-16" } } } })
+    send(mut s, .Finished)
+    send(mut s, .OpenCase { court: 1 })
+    send(mut s, .OpenJudgment)
+    assert s.read_job is .Ask
+    assert s.is_reading(0, 1)
+
+    send(mut s, .Drawn { image: ui.ImageId.none() })
+    assert s.reading.step is .Ask
+    send(mut s, .SendCaptcha)
+    assert s.reading.step is .Ask
+    s.reading.answer.set("WRONG")
+    send(mut s, .SendCaptcha)
+    assert s.read_job is .Answer
+
+    send(mut s, .Read { news: .WrongCaptcha })
+    assert s.read_job is .Ask
+    assert !s.reading.problem.is_empty()
+    send(mut s, .Drawn { image: ui.ImageId.none() })
+    assert s.reading.answer.value.is_empty()
+    s.reading.answer.set("RIGHT")
+    send(mut s, .SendCaptcha)
+    send(mut s, .Read { news: .Accepted })
+    send(mut s, .Read { news: .Ready { path: "/tmp/judgment.pdf", source: "/tmp/judgment.pdf" } })
+    assert s.read_job is .Idle
+    assert s.shows_judgment()
+
+    // Leaving the page hides the document, and coming back shows it again.
+    send(mut s, .CloseCase)
+    assert !s.shows_judgment()
+    send(mut s, .OpenCase { court: 1 })
+    assert s.shows_judgment()
+    send(mut s, .CloseJudgment)
+    assert !s.is_reading(0, 1)
+    assert s.read_job is .Stop
+}

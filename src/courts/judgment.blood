@@ -1,0 +1,329 @@
+/// Fetches the full judgment of a case from the page where the courts publish them, which asks for
+/// a CAPTCHA first.
+namespace legal_blood
+
+const JUDGMENTS: str = "$SITE/cp/"
+const CAPTCHAS: str = "$SITE/cp/assets/captcha/"
+
+/// 64 MB, far more than a judgment needs.
+const MAX_FILE: str = "67108864"
+
+@derive(Copy, Eq)
+priv enum Errand { Form, Captcha, Answer, File, Convert, Preview }
+
+/// What the judgments page says about one case.
+@derive(Eq)
+pub enum Listing {
+    /// The page came back without results, which is how it turns down a wrong CAPTCHA.
+    Refused
+    Missing
+    NotUploaded
+    File { url: str }
+}
+
+@derive(Eq)
+pub enum News {
+    /// The CAPTCHA to show, as the path of an image.
+    Captcha { path: str }
+    /// The CAPTCHA was typed correctly and the judgment is on its way.
+    Accepted
+    WrongCaptcha
+    Missing
+    NotUploaded
+    /// The judgment as something a web view shows with its layout intact, and the file it's made from.
+    Ready { path: str, source: str }
+    /// The court sent a kind of file that can't be shown.
+    Unreadable
+    NoAnswer
+}
+
+/// Runs one request at a time. Everything it saves goes in `folder`.
+pub struct Clerk {
+    priv folder: str
+    priv errand: Errand = .Form
+    priv child: Vec<std.sys.IoChild> = []
+    priv page: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv court: Option<Court> = .None
+    priv number: str = ""
+    /// Set apart each download, so a new file never has the path of the one on screen.
+    priv serial: u64 = 0
+    priv file: str = ""
+    /// The court's own file, before any conversion.
+    priv source: str = ""
+    /// How the court's link to that file ended.
+    priv ending: str = ""
+}
+
+pub fn Clerk.new(folder: str) -> Clerk { Clerk { folder: folder.clone() } }
+
+fn cookies(c: Clerk) -> str { "${c.folder}/cookies" }
+
+fn session_args(c: Clerk) -> Vec<str> { ["--cookie", cookies(c), "--cookie-jar", cookies(c)] }
+
+fn run(mut c: Clerk, errand: Errand, cmd: std.sys.Command) -> bool needs { std.sys.Process } {
+    let child = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? } catch { std.sys.IoError { .. } => return false }
+    child.close_stdin()
+    c.errand = errand
+    c.page = std.bytes.Bytes.new()
+    c.child.push(move child)
+    true
+}
+
+/// Asks for a CAPTCHA for `number` at `court`. Returns false when the request couldn't start.
+pub fn Clerk.ask(mut c: Clerk, court: Court, number: str) -> bool needs { std.sys.Process } {
+    c.stop()
+    c.court = .Some(court.clone())
+    c.number = number.clone()
+    c.serial += 1
+    let cmd = curl()
+    add_args(mut cmd, session_args(c))
+    add_args(mut cmd, [JUDGMENTS])
+    run(mut c, .Form, cmd)
+}
+
+/// Sends what the user typed for the CAPTCHA.
+pub fn Clerk.answer(mut c: Clerk, captcha: str) -> bool needs { std.sys.Process } {
+    c.stop()
+    let .Some(court) = c.court else { return false }
+    let cmd = curl()
+    add_args(mut cmd, session_args(c))
+    add_args(mut cmd, answer_args(court, c.number, captcha))
+    run(mut c, .Answer, cmd)
+}
+
+pub fn answer_args(court: Court, number: str, captcha: str) -> Vec<str> {
+    let kind = match court.level { .Supreme => "S", .High => "A", .District => "D" }
+    [
+        "--data", "court_type=$kind&court_id=${court.judgments}&darta_date=&faisala_date=&submit=submit"
+        "--data-urlencode", "regno=$number", "--data-urlencode", "captcha=$captcha", JUDGMENTS
+    ]
+}
+
+/// The address inside `text` that starts with `prefix`, up to the quote that ends it.
+fn address(text: str, prefix: str) -> Option<str> {
+    let at = text.find_from(prefix, 0) ?? return .None
+    let end = at
+    while end < text.len() && text.byte(end) != '"' && text.byte(end) != '\'' && text.byte(end) != '<' { end += 1 }
+    let url = clean_text(text[at..end]).replace(" ", "%20")
+    if url.contains("..") || url.len() == prefix.len() { .None } else { .Some(url) }
+}
+
+pub fn captcha_url(page: str) -> Option<str> { address(page, CAPTCHAS) }
+
+/// The full address of a link on the judgments page, or `.None` if it leads off the court's site.
+fn on_site(link: str) -> Option<str> {
+    let url = link.trim().replace("http://", "https://").replace("https://www.", "https://")
+    if url.is_empty() || url.starts_with("#") { return .None }
+    if !url.contains("://") {
+        // `javascript:` and the like.
+        if url.contains(":") { return .None }
+        url = if url.starts_with("/") { "$SITE$url" } else { "$JUDGMENTS$url" }
+    }
+    if !url.starts_with("$SITE/") || url.contains("..") { .None } else { .Some(url.replace(" ", "%20")) }
+}
+
+/// Every link in `row` that stays on the court's site.
+fn links(row: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < row.len() {
+        let href = row.find_from("href", at) ?? break
+        let from = href + 4
+        while from < row.len() && (is_space(row.byte(from)) || row.byte(from) == '=') { from += 1 }
+        if from >= row.len() { break }
+        let quote = row.byte(from)
+        at = from + 1
+        if quote != '"' && quote != '\'' { continue }
+        let end = at
+        while end < row.len() && row.byte(end) != quote { end += 1 }
+        if on_site(clean_text(row[at..end])) is .Some(url) { out.push(url) }
+        at = end
+    }
+    out
+}
+
+/// The link in `row` to the judgment: one that ends like a file if there is one, or else the first.
+fn file_link(row: str) -> Option<str> {
+    let all = links(row)
+    for url in all { if !(known_form(extension(url)) is .Unknown) { return .Some(url.clone()) } }
+    if all.is_empty() { .None } else { .Some(all[0].clone()) }
+}
+
+/// Finds the row for `number` and the file it links to. The site was asked for just that number, so
+/// a lone row is the case even when its number is written in a way we don't recognize.
+pub fn read_listing(page: str, number: str) -> Listing {
+    if !page.contains("uploadStatus") { return .Refused }
+    let rows: Vec<str> = []
+    let same: Vec<str> = []
+    let at = page.find_from("<tr", 0) ?? return .Missing
+    while at < page.len() {
+        let end = page.find_from("<tr", at + 3) ?? page.len()
+        let row = page[at..end].clone()
+        at = end
+        let cells = read_rows(row)
+        if cells.is_empty() || cells[0].cells.len() < 2 || !row.contains("<td") { continue }
+        if parse_number(cells[0].cells[1]) == .Some(number.clone()) { same.push(row.clone()) }
+        rows.push(move row)
+    }
+    if same.is_empty() && rows.len() == 1 { same = move rows }
+    for row in same { if file_link(row) is .Some(url) { return .File { url } } }
+    if same.is_empty() { .Missing } else { .NotUploaded }
+}
+
+/// How a web view can show a file.
+@derive(Copy, Eq)
+pub enum Form {
+    /// Through the page Finder's preview makes of it.
+    Preview
+    /// The same, once it's a Word file. Finder's preview makes no page of these kinds.
+    Convert
+    /// As it is.
+    Direct
+    Unknown
+}
+
+/// What follows the last dot in the address, or `""`. `download.php?id=5` ends in `php`.
+pub fn extension(url: str) -> str {
+    let end = url.find_from("?", 0) ?? url.len()
+    let dot = end
+    while dot > 0 && url.byte(dot - 1) != '.' && url.byte(dot - 1) != '/' { dot -= 1 }
+    if dot == 0 || url.byte(dot - 1) != '.' { "" } else { lowered(url[dot..end]) }
+}
+
+pub fn known_form(extension: str) -> Form {
+    match extension {
+        "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" => .Preview
+        "rtf" | "odt" | "txt" => .Convert
+        "pdf" | "jpg" | "jpeg" | "png" | "gif" | "tif" | "tiff" | "html" => .Direct
+        _ => .Unknown
+    }
+}
+
+/// The ending a file should have going by how it starts, since the court's own ending can be missing
+/// or wrong. `named` settles the kinds that start alike. `""` if it's nothing we know.
+pub fn true_extension(start: [u8], named: str) -> str {
+    let marks: [([u8], str); 9] = [
+        (b"%PDF", "pdf"), (b"{\\rtf", "rtf"), (b"\xFF\xD8\xFF", "jpg"), (b"\x89PNG", "png"), (b"GIF8", "gif")
+        (b"II*\x00", "tif"), (b"MM\x00*", "tif"), (b"PK\x03\x04", "docx"), (b"\xD0\xCF\x11\xE0", "doc")
+    ]
+    for (mark, kind) in marks {
+        if !std.bytes.starts_with(start, mark) { continue }
+        let alike = if kind == "docx" { ["docx", "xlsx", "pptx", "odt"] } else { ["doc", "xls", "ppt", "doc"] }
+        if kind == "docx" || kind == "doc" { for one in alike { if one == named { return named.clone() } } }
+        return kind.clone()
+    }
+    let i: u64 = 0
+    while i < start.len() && (is_space(start[i]) || start[i] >= 0x80) { i += 1 }
+    if i < start.len() && start[i] == '<' { return "html" }
+    if named == "txt" { "txt" } else { "" }
+}
+
+fn fetch(mut c: Clerk, errand: Errand, url: str, name: str) -> bool needs { std.sys.Process } {
+    c.file = "${c.folder}/$name"
+    let cmd = curl()
+    add_args(mut cmd, session_args(c))
+    // A scanned judgment can be large, so the later `--max-time` replaces the usual one.
+    add_args(mut cmd, ["--max-time", "300", "--location", "--max-redirs", "3", "--proto-redir", "=https", "--max-filesize", MAX_FILE, "--output", c.file.clone(), url.clone()])
+    run(mut c, errand, cmd)
+}
+
+/// Turns a Word file into a page with the same layout, the way Finder previews it.
+fn preview(mut c: Clerk) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/qlmanage")
+    add_args(mut cmd, ["-p", "-o", c.folder.clone(), c.file.clone()])
+    run(mut c, .Preview, cmd)
+}
+
+/// Keeps the last page that had no file on it, so a wrong "not uploaded" can be looked into.
+fn keep_page(page: str) needs { std.sys.Fs, std.sys.Env } {
+    let _ = try std.sys.Fs.write_atomic("${std.sys.temp_dir()}/legal-blood-no-file.html", page)
+}
+
+fn convert(mut c: Clerk) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/textutil")
+    let out = "${c.file}.docx"
+    add_args(mut cmd, ["-convert", "docx", "-output", out.clone(), c.file.clone()])
+    c.file = move out
+    run(mut c, .Convert, cmd)
+}
+
+/// Opens a judgment that was saved earlier. Returns false when its file can't be copied.
+pub fn Clerk.reopen(mut c: Clerk, saved: str) -> bool needs { std.sys.Process, std.sys.Fs } {
+    c.stop()
+    c.serial += 1
+    c.file = "${c.folder}/judgment-${c.serial}"
+    c.ending = extension(saved)
+    try { let _ = std.sys.Fs.copy_file(saved, c.file)?; true } catch { _ => false }
+}
+
+/// Names the file after its real kind, then shows it or starts turning it into something that can be shown.
+pub fn Clerk.open_file(mut c: Clerk) -> Option<News> needs { std.sys.Process, std.sys.Fs } {
+    let start = try { std.sys.Fs.read_regular_bounded(c.file, 67108864)? } catch { _ => return .Some(.Unreadable) }
+    let end = true_extension(start, c.ending)
+    let named = "${c.file}.$end"
+    try { std.sys.Fs.rename(c.file, named)? } catch { _ => return .Some(.Unreadable) }
+    c.source = named.clone()
+    c.file = move named
+    let started = match known_form(end) {
+        .Direct => return .Some(.Ready { path: c.file.clone(), source: c.source.clone() })
+        .Preview => preview(mut c)
+        .Convert => convert(mut c)
+        .Unknown => false
+    }
+    if started { .None } else { .Some(.Unreadable) }
+}
+
+/// Reads whatever arrived and returns straight away.
+pub fn Clerk.poll(mut c: Clerk) -> Option<News> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if c.child.is_empty() { return .None }
+    let ended = c.child[0].try_wait() ?? .None
+    loop {
+        let n = c.child[0].read_stdout_within(mut c.page, 0) ?? 0
+        if n == 0 { break }
+    }
+    let .Some(exit) = ended else { return .None }
+    let child = c.child.pop() ?? return .None
+    let _ = try child.close_exit()
+    let ok = exit == .Code { code: 0 }
+    let page = c.page.to_str() ?? ""
+    match c.errand {
+        .Form => {
+            let url = captcha_url(page) ?? return .Some(.NoAnswer)
+            if ok && fetch(mut c, .Captcha, url, "captcha-${c.serial}.jpg") { .None } else { .Some(.NoAnswer) }
+        }
+        .Captcha => .Some(if ok { .Captcha { path: c.file.clone() } } else { .NoAnswer })
+        .Answer => {
+            if !ok { return .Some(.NoAnswer) }
+            let listing = read_listing(page, c.number)
+            if listing is .Missing || listing is .NotUploaded { keep_page(page) }
+            match listing {
+                .Refused => .Some(.WrongCaptcha)
+                .Missing => .Some(.Missing)
+                .NotUploaded => .Some(.NotUploaded)
+                .File { url } => {
+                    c.ending = extension(url)
+                    if fetch(mut c, .File, url, "judgment-${c.serial}") { .Some(.Accepted) } else { .Some(.NoAnswer) }
+                }
+            }
+        }
+        .File => if ok { c.open_file() } else { .Some(.NoAnswer) }
+        .Convert => if ok && preview(mut c) { .None } else { .Some(.Unreadable) }
+        .Preview => {
+            let path = "${c.file}.qlpreview/Preview.html"
+            .Some(if (std.sys.Fs.exists(path) ?? false) { .Ready { path, source: c.source.clone() } } else { .Unreadable })
+        }
+    }
+}
+
+/// Ends the request in flight, if there is one.
+pub fn Clerk.stop(mut c: Clerk) needs { std.sys.Process } {
+    while !c.child.is_empty() {
+        let child = c.child.pop() ?? break
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+pub fn Clerk.close(move c: Clerk) needs { std.sys.Process } {
+    let Clerk { child, .. } = move c
+    for one in move child { std.sys.IoChild.abort(move one) }
+}

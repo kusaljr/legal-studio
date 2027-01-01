@@ -1,0 +1,179 @@
+/// How clients and saved cases change.
+namespace legal_blood
+
+/// How far the pointer has to go before a press on a card becomes a drag.
+const DRAG_START: f32 = 6.0
+
+/// Where a dragged card would land: a column, and how many of its other cards stay above it.
+@derive(Copy, Eq)
+pub struct Landing { pub stage: Stage, pub row: u64 }
+
+/// Has the clients written soon, and not for each of several quick changes.
+fn touch(mut s: State) { s.unsaved = 5 }
+
+fn open_client_page(mut s: State, id: u64) {
+    let at = s.book.at(id) ?? return
+    leave_client(mut s)
+    s.client = .Some(id)
+    s.form = ClientForm {}
+    s.form.name.set(s.book.clients[at].name)
+    s.form.phone.set(s.book.clients[at].phone)
+    s.form.email.set(s.book.clients[at].email)
+    s.form.address.set(s.book.clients[at].address)
+}
+
+/// Closes the client's page. One who was added but never filled in isn't kept.
+fn leave_client(mut s: State) {
+    if s.open_client() is .Some(at) && s.book.clients[at].name.is_empty() && s.book.clients[at].is_blank() {
+        let _ = try s.book.clients.remove(at)
+        touch(mut s)
+    }
+    s.client = .None
+}
+
+fn edit_field(mut s: State, field: Field, move change: ui.FieldChange) {
+    let at = s.open_client() ?? return
+    match field {
+        .Name => {
+            let _ = s.form.name.apply_change(change)
+            s.book.clients[at].name = s.form.name.value.trim().clone()
+        }
+        .Phone => {
+            let _ = s.form.phone.apply_change(change)
+            s.book.clients[at].phone = s.form.phone.value.trim().clone()
+        }
+        .Email => {
+            let _ = s.form.email.apply_change(change)
+            s.book.clients[at].email = s.form.email.value.trim().clone()
+        }
+        .Address => {
+            let _ = s.form.address.apply_change(change)
+            s.book.clients[at].address = s.form.address.value.trim().clone()
+        }
+        .Note => {
+            let _ = s.form.note.apply_change(change)
+            return
+        }
+    }
+    s.book.clients[at].auto = false
+    touch(mut s)
+}
+
+fn add_note(mut s: State) {
+    let at = s.open_client() ?? return
+    let note = s.form.note.value.trim().clone()
+    if note.is_empty() { return }
+    s.book.clients[at].notes.insert(0, move note) ?? ()
+    s.form.note.set("")
+    touch(mut s)
+}
+
+fn delete_client(mut s: State) {
+    let at = s.open_client() ?? return
+    let gone = s.book.clients.remove(at) ?? return
+    for saved in gone.cases { drop_file(mut s, saved.judgment) }
+    s.client = .None
+    touch(mut s)
+}
+
+fn drop_file(mut s: State, file: str) { if !file.is_empty() { s.filings.push(.Drop { file: file.clone() }) } }
+
+/// Saves the case on screen.
+fn save_open_case(mut s: State) {
+    let at = s.shown ?? return
+    let k = open_match(s, at) ?? return
+    let court = s.searches[at].found[k].court
+    s.book.save_case(SavedCase { court: s.courts[court].key(), number: s.searches[at].number.clone(), case: s.searches[at].found[k].case.clone() })
+    touch(mut s)
+    keep_judgment(mut s)
+}
+
+fn remove_case(mut s: State, court: str, number: str) {
+    let gone = s.book.take_case(court, number) ?? return
+    drop_file(mut s, gone.judgment)
+    touch(mut s)
+}
+
+/// Has the judgment on screen saved, if its case is and it isn't yet.
+fn keep_judgment(mut s: State) {
+    if !(s.reading.step is .Shown) || s.reading.source.is_empty() { return }
+    let spot = s.saved_at(s.reading.search, s.reading.court) ?? return
+    if !s.book.clients[spot.client].cases[spot.case].judgment.is_empty() { return }
+    s.filings.push(.Keep { court: s.courts[s.reading.court].key(), number: s.searches[s.reading.search].number.clone(), from: s.reading.source.clone() })
+}
+
+/// Brings a saved case up to date with what its court just said.
+fn refresh_saved(mut s: State, search: u64, court: u64, fresh: Case) {
+    let spot = s.saved_at(search, court) ?? return
+    if s.book.clients[spot.client].cases[spot.case].case == fresh { return }
+    s.book.clients[spot.client].cases[spot.case].case = fresh.clone()
+    touch(mut s)
+}
+
+/// Shows a saved case on the same page a search leads to.
+fn open_saved(mut s: State, key: str, number: str) {
+    let spot = s.book.spot(key, number) ?? return
+    let court = s.court_by_key(key) ?? return
+    let case = s.book.clients[spot.client].cases[spot.case].case.clone()
+    let at = s.searches.len()
+    for i in 0..s.searches.len() { if s.searches[i].saved && s.searches[i].number == number && s.searches[i].asked == [court] { at = i } }
+    if at == s.searches.len() { s.searches.push(Search { number: number.clone(), scope: .One { court }, asked: [court], todo: [], saved: true }) }
+    s.searches[at].found = [Match { court, case: move case }]
+    s.searches[at].open = .Some(court)
+    s.shown = .Some(at)
+    s.choosing = false
+    s.problem = ""
+}
+
+/// Where the card being dragged is now. Columns are as far apart as `COLUMN_GAP` and their padding
+/// make them, and every card is as tall as the next, so its starting place is all there is to know.
+pub fn landing(s: State) -> Landing {
+    let d = s.drag
+    let at = s.book.at(d.client) ?? return Landing { stage: .New, row: 0 }
+    let home = s.book.clients[at].stage
+    let from = match home { .New => 0u64, .Active => 1, .Closed => 2 }
+    let row: u64 = 0
+    for id in s.column(home) {
+        if id == d.client { break }
+        row += 1
+    }
+    let col = steps(from, d.dx, d.from.w + COLUMN_PAD * 2.0 + COLUMN_GAP, 2)
+    let stage = stages()[col]
+    let others = s.column(stage).len()
+    if stage == home && others > 0 { others -= 1 }
+    Landing { stage, row: steps(row, d.dy, CARD_H + CARD_GAP, others) }
+}
+
+/// `from` moved by as many whole steps as `by` rounds to, kept between 0 and `last`.
+fn steps(from: u64, by: f32, step: f32, last: u64) -> u64 {
+    if step <= 0.0 { return from }
+    let to = from.to_f32() + by / step + 0.5
+    if to <= 0.0 { return 0 }
+    std.num.min(to.to_u64(), last)
+}
+
+fn drag_card(mut s: State, client: u64, e: ui.DragEvent) {
+    match e.kind {
+        .Start => s.drag = Drag { client, from: e.rect }
+        .Move => {
+            s.drag.dx = e.dx
+            s.drag.dy = e.dy
+            if e.dx * e.dx + e.dy * e.dy > DRAG_START * DRAG_START { s.drag.on = true }
+        }
+        .End => {
+            s.drag.dx = e.dx
+            s.drag.dy = e.dy
+            if s.drag.on { drop_card(mut s) } else { open_client_page(mut s, client) }
+            s.drag = Drag {}
+        }
+        .Cancel => s.drag = Drag {}
+    }
+}
+
+fn drop_card(mut s: State) {
+    let id = s.drag.client
+    let to = landing(s)
+    let others = s.column(to.stage).filter { c => c != id }
+    s.book.move_client(id, to.stage, if to.row < others.len() { .Some(others[to.row]) } else { .None })
+    touch(mut s)
+}

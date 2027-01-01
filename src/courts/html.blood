@@ -1,0 +1,158 @@
+/// Pulls the text of table rows, definition lists and headings out of the court websites' pages.
+namespace legal_blood
+
+/// One `<tr>`, `<dt>/<dd>` pair or `<h2>`. A nested table's rows follow the row that holds it.
+pub struct Row { pub cells: Vec<str> }
+
+@derive(Copy)
+priv struct OpenRow { index: u64, depth: u64, in_cell: bool }
+
+priv struct Tag { name: str, closing: bool, next: u64 }
+
+fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' }
+
+/// The byte after the next `needle`, or the end of the page when it's missing.
+fn skip_past(page: str, needle: str, from: u64) -> u64 {
+    let at = page.find_from(needle, from) ?? return page.len()
+    at + needle.len()
+}
+
+fn read_tag(page: str, at: u64) -> Tag {
+    let i = at + 1
+    let closing = i < page.len() && page.byte(i) == '/'
+    if closing { i += 1 }
+    let name = std.bytes.Bytes.new()
+    while i < page.len() && is_alnum(page.byte(i)) {
+        name.push_byte(lower(page.byte(i)))
+        i += 1
+    }
+    Tag { name: name.to_str() ?? "", closing, next: skip_past(page, ">", i) }
+}
+
+fn push_utf8(mut out: std.bytes.Bytes, c: u32) {
+    if c < 0x80 {
+        out.push_byte(c.to_u8())
+    } else if c < 0x800 {
+        out.push_byte((0xC0 + c / 64).to_u8())
+        out.push_byte((0x80 + c % 64).to_u8())
+    } else if c < 0x10000 {
+        out.push_byte((0xE0 + c / 4096).to_u8())
+        out.push_byte((0x80 + c / 64 % 64).to_u8())
+        out.push_byte((0x80 + c % 64).to_u8())
+    }
+}
+
+/// Decodes `&#2325;`, `&nbsp;` and friends, and collapses runs of whitespace.
+pub fn clean_text(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let gap = false
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw.byte(i)
+        let c: u32 = b.to_u32()
+        let next = i + 1
+        if b == '&' {
+            let end = raw.find_from(";", i) ?? raw.len()
+            if end < raw.len() && end - i <= 9 {
+                let name = raw[i + 1..end]
+                let code = if name.starts_with("#") {
+                    std.num.parse_u64(name[1..name.len()]) ?? 0
+                } else {
+                    match name {
+                        "nbsp" => 32
+                        "amp" => 38
+                        "lt" => 60
+                        "gt" => 62
+                        "quot" => 34
+                        _ => 0
+                    }
+                }
+                if code > 0 && code < 0x10000 {
+                    c = code.to_u32()
+                    next = end + 1
+                }
+            }
+        }
+        let decoded = next > i + 1
+        // 0xA0 is a no-break space as a code point, but as a raw byte it's part of letters like ठ.
+        if b == 0xC2 && next < raw.len() && raw.byte(next) == 0xA0 {
+            gap = true
+            next += 1
+        } else if (decoded && c == 160) || (c < 128 && is_space(c.to_u8())) {
+            gap = true
+        } else {
+            if gap && !out.is_empty() { out.push_byte(' ') }
+            gap = false
+            if decoded { push_utf8(mut out, c) } else { out.push_byte(b) }
+        }
+        i = next
+    }
+    out.to_str() ?? ""
+}
+
+/// Every row in `page`, in the order the rows start. Text outside rows is dropped.
+pub fn read_rows(page: str) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let open: Vec<OpenRow> = []
+    let depth: u64 = 0
+    let i: u64 = 0
+    while i < page.len() {
+        if page.byte(i) != '<' {
+            let end = page.find_from("<", i) ?? page.len()
+            if open.len() > 0 && open[open.len() - 1].in_cell {
+                let row = open[open.len() - 1].index
+                let last = rows[row].cells.len() - 1
+                rows[row].cells[last].push(page[i..end])
+            }
+            i = end
+            continue
+        }
+        if page[i..page.len()].starts_with("<!--") {
+            i = skip_past(page, "-->", i)
+            continue
+        }
+        let tag = read_tag(page, i)
+        i = tag.next
+        let top = open.len()
+        match tag.name {
+            "script" | "style" => if !tag.closing { i = skip_past(page, "</${tag.name}>", i) }
+            "table" => if tag.closing {
+                while open.len() > 0 && open[open.len() - 1].depth == depth { let _ = open.pop() ?? break }
+                if depth > 0 { depth -= 1 }
+            } else {
+                depth += 1
+            }
+            "tr" | "dt" | "h2" => {
+                let in_row = top > 0 && open[top - 1].depth == depth
+                // A heading inside a cell is just part of that cell's text.
+                if tag.name == "h2" && in_row && !tag.closing { continue }
+                if tag.name == "dt" && tag.closing {
+                    // The `<dd>` that follows belongs to this row, so it stays open.
+                    if in_row { open[top - 1].in_cell = false }
+                    continue
+                }
+                if in_row { let _ = open.pop() ?? continue }
+                if !tag.closing {
+                    let in_cell = tag.name != "tr"
+                    open.push(OpenRow { index: rows.len(), depth, in_cell })
+                    rows.push(Row { cells: if in_cell { [""] } else { [] } })
+                }
+            }
+            "td" | "th" | "dd" => if top > 0 && open[top - 1].depth == depth {
+                open[top - 1].in_cell = !tag.closing
+                if !tag.closing { rows[open[top - 1].index].cells.push("") }
+                if tag.closing && tag.name == "dd" { let _ = open.pop() ?? continue }
+            }
+            "br" | "li" => if top > 0 && open[top - 1].in_cell {
+                let row = open[top - 1].index
+                let last = rows[row].cells.len() - 1
+                rows[row].cells[last].push(" ")
+            }
+            _ => {}
+        }
+    }
+    for row in mut rows {
+        for cell in mut row.cells { cell = clean_text(cell) }
+    }
+    rows
+}

@@ -1,0 +1,17 @@
+Package {
+    name: "legal_blood"
+    version: "0.1.0"
+    entry: "legal_blood.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["legal_*"]
+        macos: Link {
+            c_sources: ["mac/page.m"]
+            c_flags: ["-std=c23", "-fobjc-arc"]
+            frameworks: ["AppKit", "ImageIO", "WebKit"]
+        }
+    } }
+}

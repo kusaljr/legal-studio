@@ -1,0 +1,121 @@
+/// Small pieces shared by the pages.
+namespace legal_blood
+
+/// Just less than the value column on a case's page in the smallest window.
+const ONE_LINE_W: f32 = 520.0
+
+fn write(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: u32) {
+    let st = v.style(ink(text, size, face, color))
+    v.text(key, text, st)
+}
+
+/// Text from a court, which can be any length. Only the system font paints every line of wrapped
+/// text, so the Nepali one is used just for text narrower than `room`, which has to fit on one line
+/// in the smallest window.
+fn write_long(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: u32, room: f32 = ONE_LINE_W) {
+    let own = font_for(text, size, ui.FACE_REGULAR)
+    let font = if v.measure_text(text, own) < room { own } else { ui.Font.sized(size, ui.FACE_REGULAR) }
+    let st = v.style(ui.Style { font, color: .Some(rgb(color)) })
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+/// Text in the space that's left on its line, cut off at the end of it.
+fn one_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: u32, h: f32) {
+    let st = v.style(ink(text, size, face, color))
+    v.text_box(key, text, .Fill, .Fixed { pt: h }, st)
+}
+
+fn gap(mut v: ui.View<Msg>, key: str, h: f32) { v.spacer(key, .Fill, .Fixed { pt: h }) }
+
+/// A flat button with left-aligned text that keeps `right` points free at its other end.
+fn plain_button(mut v: ui.View<Msg>, key: str, label: str, h: f32, right: f32, selected: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: font_for(label, 13.5, if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+        color: .Some(rgb(INK))
+        bg: .Some(if selected { rgb(HOVER) } else { ui.Color.clear() })
+        hover_bg: .Some(rgb(HOVER))
+        pressed_bg: .Some(rgb(LINE))
+        radius: 8.0
+        pad: ui.Insets { left: 10.0, top: 7.0, right, bottom: 7.0 }
+    })
+    v.button_box(key, label, .Fill, .Fixed { pt: h }, st, move msg)
+}
+
+fn outline_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(rgb(INK)), border: .Some(rgb(0xDADAD6)), border_w: 1.0
+        bg: .Some(rgb(0xFFFFFF)), hover_bg: .Some(rgb(WASH)), radius: 16.0, pad: ui.Insets.xy(14.0, 7.0)
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, move msg)
+}
+
+fn dark_button(mut v: ui.View<Msg>, key: str, label: str, w: f32, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(14.0, ui.FACE_MEDIUM), color: .Some(rgb(0xFFFFFF)), bg: .Some(rgb(INK)), hover_bg: .Some(rgb(0x3A3A3A))
+        pressed_bg: .Some(rgb(0x000000)), radius: 20.0, text_align: .Some(.Center), pad: ui.Insets.xy(12.0, 10.0)
+    })
+    v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 40.0 }, st, move msg)
+}
+
+/// A round button with only a symbol in it. `label` is what VoiceOver says.
+fn icon_button(mut v: ui.View<Msg>, key: str, symbol: str, label: str, move msg: Msg, color: u32 = INK, size: f32 = 15.0) {
+    v.stack(key, ui.Box { w: .Fixed { pt: BACK_W }, h: .Fixed { pt: BACK_W } }) { mut v =>
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(HOVER)), radius: BACK_W / 2.0 })
+        v.button_box("go", label, .Fill, .Fill, hit, move msg)
+        let inset = v.style(ui.Style { pad: ui.Insets.all((BACK_W - size - 3.0) / 2.0) })
+        v.col("icon", ui.Box { w: .Fill, h: .Fill, style: inset }) { mut v =>
+            v.decorative()
+            v.system_symbol("glyph", symbol, size + 3.0, size, ui.FACE_MEDIUM, .Color { color: rgb(color) })
+        }
+    }
+}
+
+/// A hairline across the page.
+fn rule(mut v: ui.View<Msg>, key: str) {
+    let line = v.style(ui.Style { bg: .Some(rgb(LINE)) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
+}
+
+/// An outlined button with a symbol before its text, which is cut off past `most` points.
+fn symbol_button(mut v: ui.View<Msg>, key: str, symbol: str, label: str, color: u32, most: f32, move msg: Msg) {
+    let font = font_for(label, 13.0, ui.FACE_MEDIUM)
+    let w = std.num.min(v.measure_text(label, font) + 50.0, most)
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 32.0 } }) { mut v =>
+        let st = v.style(ui.Style {
+            font, color: .Some(rgb(INK)), border: .Some(rgb(0xDADAD6)), border_w: 1.0, bg: .Some(rgb(0xFFFFFF))
+            hover_bg: .Some(rgb(WASH)), radius: 16.0, pad: ui.Insets { left: 34.0, top: 7.0, right: 12.0, bottom: 6.0 }
+        })
+        v.button_box("go", label, .Fill, .Fill, st, move msg)
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 13.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+        v.row("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }) { mut v =>
+            v.decorative()
+            v.system_symbol("glyph", symbol, 14.0, 12.0, ui.FACE_MEDIUM, .Color { color: rgb(color) })
+        }
+    }
+}
+
+/// A circle with the first letter of a client's name, in a color of their own.
+fn avatar(mut v: ui.View<Msg>, c: Client, size: f32) {
+    let tints: [(u32, u32); 6] = [
+        (0xE3ECFA, 0x24508F), (0xE2F2E8, 0x1F6B45), (0xFBEBDD, 0x94501B), (0xEFE6F8, 0x6A3E9A), (0xFBE4E6, 0x9B2F3C), (0xE0F1F3, 0x1E6570)
+    ]
+    let (back, front) = tints[c.id % 6]
+    let st = v.style(ui.Style { bg: .Some(rgb(back)), radius: size / 2.0 })
+    v.col("avatar", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, style: st }) { mut v =>
+        v.spacer("above", .Fixed { pt: 1.0 }, .Fill)
+        write(mut v, "letter", first_letter(c.name), size * 0.42, ui.FACE_SEMIBOLD, front)
+        v.spacer("below", .Fixed { pt: 1.0 }, .Fill)
+    }
+}
+
+/// An outlined text field for the clients' pages.
+fn field(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, w: ui.Sizing, send: |move ui.FieldChange| -> Msg) {
+    let white = Option.Some(rgb(0xFFFFFF))
+    let typing = v.style(ui.Style {
+        bg: white, hover_bg: white, pressed_bg: white, border: .Some(rgb(0xDADAD6)), border_w: 1.0, radius: 9.0
+        pad: ui.Insets.xy(11.0, 8.0), color: field_ink(f)
+    })
+    v.text_field(key, label, f, .{ w, h: .Fixed { pt: 36.0 }, font: .Some(font_for(f.value, 14.0, ui.FACE_REGULAR)), style: typing }, send)
+}
+
+fn plural(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }

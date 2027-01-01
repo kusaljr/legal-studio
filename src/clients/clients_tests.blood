@@ -1,0 +1,69 @@
+namespace legal_blood
+
+fn a_case(plaintiff: str, defendant: str) -> Case { Case { number: "079-CP-0123", plaintiffs: [plaintiff.clone()], defendants: [defendant.clone()] } }
+
+fn saved(number: str, c: Case) -> SavedCase { SavedCase { court: "district-5", number: number.clone(), case: c.clone() } }
+
+test "a saved case goes to the client its first party names" {
+    let b = Book {}
+    b.save_case(saved("079-CP-0001", a_case("राम", "श्याम")))
+    b.save_case(saved("079-CP-0002", a_case("राम", "हरि")))
+    b.save_case(saved("079-CP-0002", a_case("राम", "हरि")))
+    assert b.clients.len() == 1
+    assert b.clients[0].name == "राम"
+    assert b.clients[0].cases.len() == 2
+}
+
+test "the government is never the client when there's someone else" {
+    assert client_name(a_case("नेपाल सरकार", "हरि")) == "हरि"
+    assert client_name(Case { number: "079-CP-0001" }) == "079-CP-0001"
+}
+
+test "choosing another party leaves no empty client behind" {
+    let b = Book {}
+    b.save_case(saved("079-CP-0001", a_case("राम", "श्याम")))
+    b.move_client(1, .Active, .None)
+    b.give_case_to_party("district-5", "079-CP-0001", "श्याम")
+    assert b.clients.len() == 1
+    assert b.clients[0].name == "श्याम"
+    assert b.clients[0].stage is .Active
+    assert b.clients[0].cases.len() == 1
+}
+
+test "a client added by hand stays without cases" {
+    let b = Book {}
+    let id = b.add("राम")
+    b.save_case(saved("079-CP-0001", a_case("राम", "श्याम")))
+    assert b.clients[0].id == id
+    b.give_case_to_party("district-5", "079-CP-0001", "श्याम")
+    assert b.clients.len() == 2
+    assert b.take_case("district-5", "079-CP-0001").is_some()
+    assert b.clients.len() == 1
+    assert b.clients[0].name == "राम"
+}
+
+fn order(b: Book) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in b.clients { out.push(c.id) }
+    out
+}
+
+test "clients move above others and to the bottom" {
+    let b = Book {}
+    for name in ["c", "b", "a"] { let _ = b.add(name) }
+    assert order(b) == [3, 2, 1]
+    b.move_client(1, .New, .Some(3))
+    assert order(b) == [1, 3, 2]
+    b.move_client(1, .Closed, .None)
+    assert order(b) == [3, 2, 1]
+    b.move_client(3, .New, .Some(3))
+    assert order(b) == [3, 2, 1]
+}
+
+test "every court has a key of its own" {
+    let seen: Vec<str> = []
+    for c in all_courts() {
+        assert !seen.contains(c.key())
+        seen.push(c.key())
+    }
+}

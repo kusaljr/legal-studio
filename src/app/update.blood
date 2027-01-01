@@ -1,0 +1,309 @@
+/// How each click, keystroke and court reply changes the state.
+namespace legal_blood
+
+pub enum Msg {
+    Number { change: ui.FieldChange }
+    Filter { change: ui.FieldChange }
+    TogglePicker
+    ClosePicker
+    Pick { scope: Scope }
+    Submit
+    Stop
+    Home
+    Show { search: u64 }
+    /// Opens the page about one court's case.
+    OpenCase { court: u64 }
+    /// Goes back from that page to the results.
+    CloseCase
+    Retry
+    /// Opens the full judgment of the case on screen, or its CAPTCHA first.
+    OpenJudgment
+    CloseJudgment
+    Captcha { change: ui.FieldChange }
+    SendCaptcha
+    NewCaptcha
+    Read { news: News }
+    /// The CAPTCHA is ready to draw.
+    Drawn { image: ui.ImageId }
+    /// Puts the cursor where typing is most likely to go next.
+    Focus
+    FocusCaptcha
+    Tick
+    Replied { search: u64, reply: Reply }
+    Finished
+    /// Opens a client's page.
+    OpenClient { client: u64 }
+    NewClient
+    Find { change: ui.FieldChange }
+    Edit { field: Field, change: ui.FieldChange }
+    SetStage { stage: Stage }
+    AddNote
+    RemoveNote { note: u64 }
+    AskDelete { sure: bool }
+    DeleteClient
+    Dragged { client: u64, event: ui.DragEvent }
+    OpenSaved { court: str, number: str }
+    /// Saves the case on screen.
+    SaveCase
+    RemoveCase { court: str, number: str }
+    ToggleClients
+    GiveCase { client: u64 }
+    /// Makes one of the parties the client of the case on screen.
+    GiveToParty { name: str }
+    FocusName
+}
+
+fn in_scope(s: State, court: u64) -> bool {
+    match s.scope {
+        .All => true
+        .Level { level } => s.courts[court].level == level
+        .One { court: only } => court == only
+    }
+}
+
+/// Starts a search for what's in the bar. One that's still going is given up for it.
+fn submit(mut s: State) {
+    s.picker = false
+    s.problem = ""
+    let .Some(number) = parse_number(s.number.value) else {
+        s.problem = "That doesn't look like a mudda number. Try one like 079-CP-0123."
+        return
+    }
+    let asked: Vec<u64> = []
+    for i in 0..s.courts.len() { if in_scope(s, i) { asked.push(i) } }
+    mark_stopped(mut s)
+    leave_client(mut s)
+    s.choosing = false
+    let at = s.searches.len()
+    s.number.set(number)
+    s.searches.push(Search { number: move number, scope: s.scope, todo: asked.clone(), asked: move asked })
+    s.shown = .Some(at)
+    s.job = .Start { search: at }
+}
+
+fn mark_stopped(mut s: State) {
+    match s.job {
+        .Running { search } => s.searches[search].stopped = true
+        .Start { search } => s.searches[search].stopped = true
+        .Idle | .Stop => {}
+    }
+}
+
+fn record(mut s: State, search: u64, move reply: Reply) {
+    if search >= s.searches.len() { return }
+    let Reply { court, answer } = move reply
+    match move answer {
+        .Missing => s.searches[search].missing += 1
+        .Unreadable => s.searches[search].failed.push(court)
+        .Found { case: c } => {
+            refresh_saved(mut s, search, court, c)
+            let at: u64 = 0
+            while at < s.searches[search].found.len() && s.searches[search].found[at].court < court { at += 1 }
+            s.searches[search].found.insert(at, Match { court, case: move c }) ?? ()
+        }
+    }
+}
+
+/// Goes straight to the case when it's the only one, unless a court that didn't answer may have another.
+fn open_only_match(mut s: State, search: u64) {
+    if s.is_running(search) || s.searches[search].found.len() != 1 || !s.searches[search].failed.is_empty() { return }
+    s.searches[search].open = .Some(s.searches[search].found[0].court)
+}
+
+/// Starts over with a new CAPTCHA, since the site accepts each one only once.
+fn ask_again(mut s: State, problem: str) {
+    s.reading.step = .Loading
+    s.reading.problem = problem.clone()
+    s.read_job = .Ask
+}
+
+fn read(mut s: State, move news: News) {
+    match move news {
+        .Accepted => s.reading.step = .Fetching
+        .WrongCaptcha => ask_again(mut s, "Wrong CAPTCHA")
+        .Ready { path, source } => {
+            s.reading.file = move path
+            s.reading.source = move source
+            s.reading.step = .Shown
+            s.read_job = .Idle
+            keep_judgment(mut s)
+        }
+        .Missing => give_up(mut s, "This case isn't on the court's फैसला page")
+        .NotUploaded => give_up(mut s, "The court's फैसला page has this case, but no file")
+        .Unreadable | .Captcha { .. } => give_up(mut s, "This file can't be shown")
+        .NoAnswer => give_up(mut s, "The court's website didn't answer")
+    }
+}
+
+fn give_up(mut s: State, problem: str) {
+    s.reading.step = .Failed
+    s.reading.problem = problem.clone()
+    s.read_job = .Idle
+}
+
+/// The saved judgment of a case, or `""`.
+fn saved_file(s: State, search: u64, court: u64) -> str {
+    let spot = s.saved_at(search, court) ?? return ""
+    s.book.clients[spot.client].cases[spot.case].judgment.clone()
+}
+
+/// The court's key and the number of the case on screen.
+fn open_key(s: State) -> Option<(str, str)> {
+    let at = s.shown ?? return .None
+    let court = s.searches[at].open ?? return .None
+    .Some((s.courts[court].key(), s.searches[at].number.clone()))
+}
+
+fn captcha_is_up(s: State) -> bool {
+    let at = s.shown ?? return false
+    let court = s.searches[at].open ?? return false
+    s.is_reading(at, court) && s.reading.step is .Ask && !s.picker
+}
+
+/// Waits for the next frame, since the field to focus may not be on screen yet.
+fn focus_soon(mut cmds: ui.Cmds<Msg>) { cmds.after(std.time.millis(30), .Focus) }
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Number { change } => {
+            let _ = s.number.apply_change(change)
+            s.problem = ""
+        }
+        .Filter { change } => { let _ = s.filter.apply_change(change) }
+        .TogglePicker => {
+            s.picker = !s.picker
+            s.problem = ""
+            s.filter.set("")
+            focus_soon(mut cmds)
+        }
+        .ClosePicker => s.picker = false
+        .Pick { scope } => {
+            s.scope = scope
+            s.picker = false
+            s.problem = ""
+            focus_soon(mut cmds)
+        }
+        .Submit => submit(mut s)
+        .Stop => if s.is_busy() {
+            mark_stopped(mut s)
+            s.job = .Stop
+        }
+        .Home => {
+            s.shown = .None
+            leave_client(mut s)
+            s.choosing = false
+            s.number.set("")
+            s.problem = ""
+            s.picker = false
+            focus_soon(mut cmds)
+        }
+        .Show { search } => {
+            s.shown = .Some(search)
+            s.choosing = false
+            s.number.set(s.searches[search].number)
+            s.scope = s.searches[search].scope
+            s.picker = false
+            s.problem = ""
+            s.searches[search].open = .None
+            open_only_match(mut s, search)
+        }
+        .OpenCase { court } => if s.shown is .Some(at) {
+            s.searches[at].open = .Some(court)
+            s.choosing = false
+            s.problem = ""
+        }
+        .CloseCase => if s.shown is .Some(at) {
+            s.choosing = false
+            s.problem = ""
+            if s.searches[at].saved {
+                s.shown = .None
+                if s.open_client().is_none() { s.client = .None }
+            } else {
+                s.searches[at].open = .None
+            }
+        }
+        .Retry => if s.shown is .Some(at) && !s.is_busy() {
+            s.searches[at].todo = s.searches[at].failed.clone()
+            s.searches[at].failed.clear()
+            s.searches[at].stopped = false
+            s.job = .Start { search: at }
+        }
+        .OpenJudgment => if s.shown is .Some(at) && s.searches[at].open is .Some(court) && !s.is_reading(at, court) {
+            s.reading = Reading { search: at, court, step: .Loading, captcha: s.reading.captcha }
+            s.read_job = if saved_file(s, at, court).is_empty() { .Ask } else { .Reopen }
+        }
+        .CloseJudgment => {
+            s.reading.step = .Closed
+            s.read_job = .Stop
+        }
+        .Captcha { change } => {
+            let _ = s.reading.answer.apply_change(change)
+            s.reading.problem = ""
+        }
+        .SendCaptcha => if s.reading.step is .Ask && !s.reading.answer.value.trim().is_empty() {
+            s.reading.step = .Checking
+            s.reading.problem = ""
+            s.read_job = .Answer
+        }
+        .NewCaptcha => ask_again(mut s, "")
+        .Read { news } => read(mut s, move news)
+        .Drawn { image } => {
+            s.reading.captcha = image
+            s.reading.step = .Ask
+            s.reading.answer.set("")
+            s.read_job = .Idle
+            cmds.after(std.time.millis(30), .FocusCaptcha)
+        }
+        .FocusCaptcha => if captcha_is_up(s) { cmds.focus(captcha_field()) }
+        .Focus => cmds.focus(if s.picker { filter_field() } else { number_field() })
+        .Tick => if s.unsaved > 1 { s.unsaved -= 1 }
+        .Replied { search, reply } => record(mut s, search, move reply)
+        .Finished => {
+            let job = s.job
+            s.job = .Idle
+            if job is .Running { search } { open_only_match(mut s, search) }
+        }
+        .OpenClient { client } => {
+            s.shown = .None
+            s.choosing = false
+            open_client_page(mut s, client)
+        }
+        .NewClient => {
+            let id = s.book.add("")
+            open_client_page(mut s, id)
+            cmds.after(std.time.millis(30), .FocusName)
+        }
+        .Find { change } => { let _ = s.find.apply_change(change) }
+        .Edit { field, change } => edit_field(mut s, field, move change)
+        .SetStage { stage } => if s.open_client() is .Some(at) {
+            s.book.clients[at].stage = stage
+            touch(mut s)
+        }
+        .AddNote => add_note(mut s)
+        .RemoveNote { note } => if s.open_client() is .Some(at) {
+            let _ = try s.book.clients[at].notes.remove(note)
+            touch(mut s)
+        }
+        .AskDelete { sure } => s.form.deleting = sure
+        .DeleteClient => delete_client(mut s)
+        .Dragged { client, event } => drag_card(mut s, client, event)
+        .OpenSaved { court, number } => open_saved(mut s, court, number)
+        .SaveCase => save_open_case(mut s)
+        .RemoveCase { court, number } => {
+            s.choosing = false
+            remove_case(mut s, court, number)
+        }
+        .ToggleClients => s.choosing = !s.choosing
+        .GiveCase { client } => if open_key(s) is .Some(key) {
+            s.choosing = false
+            s.book.give_case(key.0, key.1, client)
+            touch(mut s)
+        }
+        .GiveToParty { name } => if open_key(s) is .Some(key) {
+            s.choosing = false
+            s.book.give_case_to_party(key.0, key.1, name)
+            touch(mut s)
+        }
+        .FocusName => if s.shown.is_none() && s.client is .Some(id) { cmds.focus(name_field(id)) }
+    }
+}

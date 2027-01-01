@@ -1,0 +1,62 @@
+namespace legal_blood
+
+test "clients come back from disk as they were" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("legal-blood-store-")?
+        defer folder.close_quiet()
+        let s = Store { folder: "${folder.path()}/Legal Blood" }
+        assert s.load().book.clients.is_empty()
+        let b = Book {}
+        b.save_case(saved("079-CP-0001", a_case("राम", "श्याम")))
+        b.clients[0].notes.push("first\n\"quoted\"")
+        b.clients[0].stage = .Closed
+        b.clients[0].cases[0].case.hearings.push(Hearing { date: "2080-01-02", judge: "", outcome: "आदेश" })
+        assert s.write(b)
+        let back = s.load()
+        assert back.trouble.is_empty()
+        assert back.book.next_id == 2
+        let c = back.book.clients[0]
+        assert c.name == "राम"
+        assert c.auto
+        assert c.stage is .Closed
+        assert c.notes == ["first\n\"quoted\""]
+        assert c.cases[0].case == b.clients[0].cases[0].case
+    }
+}
+
+test "a file from before a field was added still opens" {
+    let b = std.json.decode<Book>("{\"next_id\":2,\"clients\":[{\"id\":1}]}")?
+    assert b.clients[0].stage is .New
+    assert !b.clients[0].auto
+}
+
+test "a damaged file is set aside and not replaced" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("legal-blood-store-")?
+        defer folder.close_quiet()
+        let s = Store { folder: folder.path() }
+        std.sys.Fs.write_atomic("${folder.path()}/clients.json", "{oops")?
+        let back = s.load()
+        assert !back.trouble.is_empty()
+        assert back.book.clients.is_empty()
+        assert std.sys.Fs.read_text("${folder.path()}/clients-damaged-1.json")? == "{oops"
+        assert s.write(Book {})
+        assert std.sys.Fs.read_text("${folder.path()}/clients-damaged-1.json")? == "{oops"
+    }
+}
+
+test "judgments are kept under plain names and can be dropped" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("legal-blood-store-")?
+        defer folder.close_quiet()
+        let s = Store { folder: folder.path() }
+        let from = "${folder.path()}/judgment-1.pdf"
+        std.sys.Fs.write_atomic(from, "%PDF-1.4")?
+        let name = s.keep_judgment("district-5", "079-CP-0123", from)
+        assert name == "district-5-079-CP-0123.pdf"
+        assert std.sys.Fs.read_text(s.judgment_path(name))? == "%PDF-1.4"
+        s.drop_judgment(name)
+        assert !std.sys.Fs.exists(s.judgment_path(name))?
+        assert !judgment_name("high-1", "../a/व", "pdf").contains("/")
+    }
+}

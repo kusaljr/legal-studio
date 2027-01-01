@@ -1,0 +1,206 @@
+/// Reads one court's answer into a `Case`.
+namespace legal_blood
+
+@derive(std.Json, Eq)
+pub struct Hearing { pub date: str, pub judge: str, pub outcome: str }
+
+/// What a court publishes about one case. Anything the court left blank is `""` or empty.
+@derive(std.Json, Eq)
+pub struct Case {
+    @std.Json(omit_empty) pub number: str = ""
+    @std.Json(omit_empty) pub registration: str = ""
+    @std.Json(omit_empty) pub registered: str = ""
+    @std.Json(omit_empty) pub kind: str = ""
+    @std.Json(omit_empty) pub subject: str = ""
+    @std.Json(omit_empty) pub section: str = ""
+    @std.Json(omit_empty) pub status: str = ""
+    @std.Json(omit_empty) pub decided: str = ""
+    @std.Json(omit_empty) pub judge: str = ""
+    /// For an appeal, the court below and its decision.
+    @std.Json(omit_empty) pub trial_court: str = ""
+    @std.Json(omit_empty) pub trial_judge: str = ""
+    @std.Json(omit_empty) pub trial_decided: str = ""
+    @std.Json(omit_empty) pub last_date: str = ""
+    @std.Json(omit_empty) pub plaintiffs: Vec<str> = []
+    @std.Json(omit_empty) pub defendants: Vec<str> = []
+    @std.Json(omit_empty) pub plaintiff_lawyers: str = ""
+    @std.Json(omit_empty) pub defendant_lawyers: str = ""
+    @std.Json(omit_empty) pub hearings: Vec<Hearing> = []
+}
+
+pub enum Answer {
+    Found { case: Case }
+    Missing
+    /// The court site replied with something other than a result page.
+    Unreadable
+}
+
+@derive(Copy)
+priv enum Block { Fields, Trial, Dates, Plaintiffs, Defendants, Hearings, Other }
+
+/// A label without the spaces and punctuation the sites use inconsistently.
+fn bare(label: str) -> str {
+    label.replace(" ", "").replace(":", "").replace("ः", "").replace(".", "").replace("।", "")
+}
+
+fn cell(row: Row, i: u64) -> str {
+    if i < row.cells.len() { row.cells[i].clone() } else { "" }
+}
+
+fn is_blank(row: Row) -> bool {
+    for c in row.cells { if !c.is_empty() { return false } }
+    true
+}
+
+/// Splits `फैसला मिती:२०८०।०३।२१` into the status and its date.
+fn set_status(mut c: Case, text: str) {
+    let date = find_date(text)
+    if !date.is_empty() && c.decided.is_empty() { c.decided = date.clone() }
+    let status = text.clone()
+    if !date.is_empty() {
+        let end: u64 = 0
+        let plain = ascii_digits(text)
+        let year = date[0..4]
+        end = plain.find(year) ?? plain.len()
+        status = plain[0..end].clone()
+    }
+    for word in ["मितीM", "मिती:", "मिती", "मिति:", "मिति"] {
+        if status.trim().ends_with(word) {
+            let t = status.trim()
+            status = t[0..t.len() - word.len()].clone()
+        }
+    }
+    c.status = status.trim().clone()
+}
+
+fn set_field(mut c: Case, label: str, value: str) {
+    let key = bare(label)
+    if value.is_empty() { return }
+    if key.starts_with("दर्तामित") { c.registered = find_date(value) }
+    else if key.starts_with("दर्तान") { c.number = ascii_digits(value) }
+    else if key.starts_with("रनं") { c.registration = ascii_digits(value) }
+    else if key == "मुद्दाकोकिसिम" { c.kind = value.clone() }
+    else if key == "मुद्दाकोबिषय" || key == "मुद्दा" { c.subject = value.clone() }
+    else if key == "फाँट" { c.section = value.clone() }
+    else if key.starts_with("मुद्दाकोस्थित") { set_status(mut c, value) }
+    else if key == "फैसलामिति" { c.decided = find_date(value) }
+    else if key.starts_with("फैसलागर्ने") { c.judge = value.clone() }
+    else if key == "वादीहरु" { c.plaintiffs = [value.clone()] }
+    else if key == "प्रतिवादीहरु" { c.defendants = [value.clone()] }
+    else if key.starts_with("वादीअधिवक्ता") { c.plaintiff_lawyers = value.clone() }
+    else if key.starts_with("प्रतिवादीअधिवक्ता") { c.defendant_lawyers = value.clone() }
+}
+
+/// The court an appeal came from has its own judge and decision date, kept apart from this court's.
+fn set_trial_field(mut c: Case, label: str, value: str) {
+    let key = bare(label)
+    if key.contains("निकायकोनाम") { c.trial_court = value.clone() }
+    else if key.contains("फैसलागर्ने") { c.trial_judge = value.clone() }
+    else if key == "फैसलामिति" { c.trial_decided = find_date(value) }
+}
+
+fn heading(title: str) -> Block {
+    let key = bare(title)
+    if key.starts_with("शुरुअदालत") || key.starts_with("सुरुअदालत") { return .Trial }
+    if key.contains("तारेखविवरण") { return .Dates }
+    if key.starts_with("पेशीकोविवरण") || key == "पेशीविवरण" { return .Hearings }
+    if key == "वादीहरु" { return .Plaintiffs }
+    if key == "प्रतिवादीहरु" { return .Defendants }
+    if key.contains("लगाब") || key.contains("स्थितीकोबिस्तृत") { return .Other }
+    .Fields
+}
+
+fn note_date(mut c: Case, date: str) {
+    if date > c.last_date { c.last_date = date.clone() }
+}
+
+fn join_outcome(a: str, b: str) -> str {
+    if a.is_empty() { return b.clone() }
+    if b.is_empty() { return a.clone() }
+    "$a · $b"
+}
+
+fn read_case(rows: Vec<Row>, level: Level) -> Case {
+    let c = Case {}
+    let block: Block = .Fields
+    for row in rows {
+        if is_blank(row) { continue }
+        if row.cells.len() == 1 {
+            block = heading(row.cells[0])
+            continue
+        }
+        let date = find_date(row.cells[0])
+        match block {
+            .Fields => {
+                let i: u64 = 0
+                while i + 1 < row.cells.len() {
+                    set_field(mut c, row.cells[i], row.cells[i + 1])
+                    i += 2
+                }
+            }
+            .Trial => set_trial_field(mut c, row.cells[0], row.cells[1])
+            .Dates => note_date(mut c, date)
+            .Plaintiffs | .Defendants => {
+                if bare(row.cells[0]) == "नाम" { continue }
+                let party = cell(row, 0)
+                if block is .Plaintiffs { c.plaintiffs.push(move party) } else { c.defendants.push(move party) }
+            }
+            .Hearings => if !date.is_empty() {
+                note_date(mut c, date)
+                let hearing = if level is .District {
+                    Hearing { date, judge: cell(row, 3), outcome: cell(row, 4) }
+                } else {
+                    Hearing { date, judge: cell(row, 1), outcome: join_outcome(cell(row, 2), cell(row, 3).replace("फाइल हेर्नुहोस्", "").trim()) }
+                }
+                c.hearings.push(move hearing)
+            }
+            .Other => {}
+        }
+    }
+    c
+}
+
+/// The internal id of the first match on the Supreme Court's result list.
+pub fn supreme_case_id(page: str) -> Option<str> {
+    let marker = "mode=view&caseno="
+    let at = page.find(marker) ?? return .None
+    let start = at + marker.len()
+    let end = start
+    while end < page.len() && page.byte(end) >= '0' && page.byte(end) <= '9' { end += 1 }
+    if end == start { return .None }
+    .Some(page[start..end].clone())
+}
+
+pub fn read_answer(page: str, level: Level, number: str) -> Answer {
+    match level {
+        .District => {
+            if !page.contains("case_process_detail") { return .Unreadable }
+            if !page.contains("रजिष्ट्रेशन नं") { return .Missing }
+        }
+        .High => {
+            // This site writes some of its Nepali as `&#...;` codes.
+            let text = clean_text(page)
+            // With only a number to go on, it says "no such case" by asking for a registration date.
+            if text.contains("भेटिएन") || text.contains("दर्ता मिती राम्रोसँग टाइप") { return .Missing }
+            if !text.contains("मुद्दाको प्रकृया") { return .Unreadable }
+        }
+        .Supreme => {
+            if page.contains("Total 0 Records") { return .Missing }
+            if page.contains("Records Found") || !page.contains("case_details") && !page.contains("Case Process Details") { return .Unreadable }
+        }
+    }
+    let rows = read_rows(page)
+    let c = read_case(rows, level)
+    if level is .District {
+        for row in rows {
+            if row.cells[0].contains("रजिष्ट्रेशन नं") {
+                let text = ascii_digits(row.cells[0])
+                let at = text.find(": ") ?? continue
+                c.registration = text[at + 2..text.len()].trim().clone()
+            }
+        }
+    }
+    if c.registered.is_empty() && c.plaintiffs.is_empty() { return .Unreadable }
+    c.number = number.clone()
+    .Found { case: move c }
+}

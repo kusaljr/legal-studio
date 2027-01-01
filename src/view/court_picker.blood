@@ -1,0 +1,93 @@
+/// The list for choosing a court, with a filter on top.
+namespace legal_blood
+
+/// The gap between the bar and the court list.
+const DROP: f32 = 6.0
+
+/// Fits the longest pair of court names, the Okhaldhunga bench's, with a clear gap between them.
+const PICKER_W: f32 = 424.0
+const PICKER_H: f32 = 400.0
+
+/// The court list, right under the button that opens it.
+fn picker_layer(s: State, mut v: ui.View<Msg>) {
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("picker", ui.Box { w: .Fill, h: .Fill, style: layer }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .ClosePicker)
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("away", ui.Box { w: .Fill, h: .Fill, style: clear })
+        v.on_click(.ClosePicker)
+        v.decorative()
+        v.col("place", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            gap(mut v, "upper", TITLE_H + BAR_H + DROP)
+            lane(mut v, "at", .Fill, 0.0) { mut v => picker_row(s, mut v) }
+            gap(mut v, "edge", 12.0)
+        }
+    }
+}
+
+/// Keeps the court list against the right end of the bar, where its button is.
+fn picker_row(s: State, mut v: ui.View<Msg>) {
+    v.row("row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.spacer("push", .Fill, .Fill)
+        picker(s, mut v)
+    }
+}
+
+fn picker(s: State, mut v: ui.View<Msg>) {
+    let wanted = lowered(s.filter.value.trim())
+    let card = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(LINE)), border_w: 1.0
+        radius: 16.0, shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: 0.14, pad: ui.Insets.all(8.0), clip_children: true
+    })
+    v.col("panel", ui.Box { w: .Fixed { pt: PICKER_W }, h: .Fill, max_h: PICKER_H, gap: 6.0, style: card }) { mut v =>
+        let find = v.style(ui.Style { bg: .Some(rgb(WASH)), radius: 9.0, pad: ui.Insets.xy(10.0, 8.0), color: field_ink(s.filter) })
+        v.text_field("find", "Find a court", s.filter, .{
+            h: .Fixed { pt: 34.0 }, font: .Some(ui.Font.sized(13.5, ui.FACE_REGULAR)), style: find
+        }, |move change| .Filter { change: move change })
+        v.scroll("courts", ui.Box { w: .Fill, h: .Fill, gap: 1.0 }) { mut v =>
+            if wanted.is_empty() {
+                option(mut v, "all", "All courts", "${s.courts.len()}", s.scope is .All, .All)
+                for level in [Level.High, Level.District] {
+                    let scope = Scope.Level { level }
+                    let n = s.courts.count { c => c.level == level }
+                    option(mut v, level.label(), s.scope_name(scope), "$n", s.scope == scope, scope)
+                }
+            }
+            let shown: u64 = 0
+            let last: Option<Level> = .None
+            for i in 0..s.courts.len() {
+                if !matches(s.courts[i], wanted) { continue }
+                shown += 1
+                let level = s.courts[i].level
+                if last != .Some(level) {
+                    last = .Some(level)
+                    let head = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 12.0, right: 10.0, bottom: 4.0 }, ..ink("", 12.0, ui.FACE_MEDIUM, FAINT) })
+                    v.text("head-${level.label()}", level.label(), head)
+                }
+                let scope = Scope.One { court: i }
+                v.row_ix(i, ui.Box { w: .Fill }) { mut v =>
+                    option(mut v, "court", s.courts[i].name, s.courts[i].english.replace(" District Court", "").replace("High Court ", "").replace(" bench", ""), s.scope == scope, scope)
+                }
+            }
+            if shown == 0 { write(mut v, "none", "No court by that name.", 13.5, ui.FACE_REGULAR, MUTED) }
+        }
+    }
+}
+
+fn option(mut v: ui.View<Msg>, key: str, label: str, detail: str, here: bool, scope: Scope) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }) { mut v =>
+        let taken = v.measure_text(detail, font_for(detail, 12.0, ui.FACE_REGULAR))
+        plain_button(mut v, "pick", label, 34.0, taken + 22.0, here, .Pick { scope })
+        v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        let side = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) })
+        v.row("side", ui.Box { w: .Fill, h: .Fill, align: .Center, style: side }) { mut v =>
+            v.decorative()
+            v.spacer("push", .Fill, .Fill)
+            write(mut v, "detail", detail, 12.0, ui.FACE_REGULAR, FAINT)
+        }
+    }
+}
+
+fn matches(court: Court, wanted: str) -> bool {
+    wanted.is_empty() || lowered(court.english).contains(wanted) || court.name.contains(wanted)
+}

@@ -1,0 +1,8 @@
+namespace legal_blood
+
+test "dates are found inside other text" {
+    assert find_date("फैसला मिती:२०८०।०३।२१") == "2080-03-21"
+    assert find_date("कुनै मिति छैन") == ""
+    assert find_date("२०७९/३/२३") == "2079-03-23"
+    assert find_date("नं 26-078-03585") == ""
+}

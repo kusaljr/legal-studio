@@ -1,0 +1,155 @@
+namespace legal_blood
+
+struct Harness { state: State }
+
+impl ui.App<Msg> for Harness {
+    fn draw(h: Harness, mut v: ui.View<Msg>) { legal_blood.draw(h.state, mut v) }
+    fn on(mut h: Harness, msg: Msg, mut cmds: ui.Cmds<Msg>) { legal_blood.on(mut h.state, msg.clone(), mut cmds) }
+}
+
+fn frame(mut w: ui.Scene<Msg>, h: Harness, mut sh: ui.FakeShell) {
+    w.invalidate()
+    let _ = w.step(h, mut sh, ui.OutlineText {})
+}
+
+fn click(mut w: ui.Scene<Msg>, mut h: Harness, mut sh: ui.FakeShell, id: ui.Id) {
+    let .Some(r) = w.rect_of(id) else { assert false; return }
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    w.input(mut h, .Move { x, y })
+    w.input(mut h, .Down { x, y })
+    w.input(mut h, .Up { x, y })
+    frame(mut w, h, mut sh)
+}
+
+fn court_named(s: State, english: str) -> u64 {
+    for i in 0..s.courts.len() { if s.courts[i].english == english { return i } }
+    assert false
+    0
+}
+
+test "picking a court and pressing search asks only that court" {
+    let w = ui.Scene.open<Msg>(16384, 1440.0, 870.0)
+    let h = Harness { state: State.new() }
+    let sh = ui.FakeShell {}
+    frame(mut w, h, mut sh)
+    assert w.rect_of(number_field()).is_some()
+
+    click(mut w, mut h, mut sh, search_bar().child("court").child("open"))
+    assert h.state.picker
+    assert w.rect_of(filter_field()).is_some()
+
+    h.state.filter.set("KATHMANDU")
+    frame(mut w, h, mut sh)
+    let kathmandu = court_named(h.state, "Kathmandu District Court")
+    let list = court_list_panel().child("courts")
+    click(mut w, mut h, mut sh, list.index(kathmandu).child("court").child("pick"))
+    assert !h.state.picker
+    assert h.state.scope == Scope.One { court: kathmandu }
+
+    h.state.number.set("७९-cp-१२३")
+    frame(mut w, h, mut sh)
+    click(mut w, mut h, mut sh, search_bar().child("go"))
+    assert h.state.searches.len() == 1
+    assert h.state.searches[0].number == "079-CP-0123"
+    assert h.state.searches[0].todo == [kathmandu]
+    assert h.state.job == Job.Start { search: 0 }
+    assert w.rect_of(number_field()).is_some()
+    assert h.state.number.value == "079-CP-0123"
+
+    click(mut w, mut h, mut sh, back_button_id())
+    assert h.state.shown.is_none()
+    assert h.state.number.value.is_empty()
+    let recent = ui.key("root").child("page").child("home").child("recent")
+    click(mut w, mut h, mut sh, recent.index(0).child("open").child("go"))
+    assert h.state.shown == Option.Some(0u64)
+    assert h.state.number.value == "079-CP-0123"
+}
+
+fn back_button_id(from_case: bool = false) -> ui.Id {
+    let page = ui.key("root").child("page").child("results")
+    let top = if from_case { page.child("body").child("about") } else { page }
+    top.child("top").child("lane").child("row").child("back").child("go")
+}
+
+test "a result opens its own page and back returns to the same place in the list" {
+    let w = ui.Scene.open<Msg>(16384, 1440.0, 870.0)
+    let h = Harness { state: State.new() }
+    let sh = ui.FakeShell {}
+    h.state.number.set("079-CP-0123")
+    send(mut h.state, .Submit)
+    h.state.job = .Running { search: 0 }
+    for court in 19u64..60 { send(mut h.state, .Replied { search: 0, reply: Reply { court, answer: .Found { case: Case { number: "079-CP-0123" } } } }) }
+    send(mut h.state, .Finished)
+    assert h.state.searches[0].open.is_none()
+    frame(mut w, h, mut sh)
+
+    let results = ui.key("root").child("page").child("results")
+    let row = results.child("list").index(0).child("found").child("lane").index(30).child("head")
+    w.input(mut h, .Wheel { x: 400.0, y: 500.0, dy: 700.0 })
+    frame(mut w, h, mut sh)
+    let .Some(before) = w.rect_of(row) else { assert false; return }
+    click(mut w, mut h, mut sh, row.child("open"))
+    assert h.state.searches[0].open == Option.Some(30u64)
+    assert w.rect_of(results.child("body")).is_some()
+    assert w.rect_of(results.child("list")).is_none()
+
+    click(mut w, mut h, mut sh, back_button_id(true))
+    assert h.state.searches[0].open.is_none()
+    assert h.state.shown == Option.Some(0u64)
+    let .Some(after) = w.rect_of(row) else { assert false; return }
+    assert before.y < 870.0
+    assert after.y == before.y
+    click(mut w, mut h, mut sh, back_button_id())
+    assert h.state.shown.is_none()
+}
+
+test "clicking away closes the court list" {
+    let w = ui.Scene.open<Msg>(16384, 1440.0, 870.0)
+    let h = Harness { state: State.new() }
+    let sh = ui.FakeShell {}
+    send(mut h.state, .TogglePicker)
+    frame(mut w, h, mut sh)
+    w.input(mut h, .Move { x: 1300.0, y: 60.0 })
+    w.input(mut h, .Down { x: 1300.0, y: 60.0 })
+    w.input(mut h, .Up { x: 1300.0, y: 60.0 })
+    assert !h.state.picker
+}
+
+test "enter in the number field searches" {
+    let w = ui.Scene.open<Msg>(16384, 1440.0, 870.0)
+    let h = Harness { state: State.new() }
+    let sh = ui.FakeShell {}
+    h.state.number.set("079-CP-0123")
+    frame(mut w, h, mut sh)
+    w.input(mut h, .Focus { id: number_field() })
+    w.input(mut h, .Key { key: .Enter })
+    assert h.state.searches.len() == 1
+}
+
+test "the judgment's place matches the space the page keeps for it" {
+    for (w, h) in [(1440.0f32, 870.0f32), (1060.0, 560.0), (2200.0, 1200.0)] {
+        let scene = ui.Scene.open<Msg>(16384, w, h)
+        let app = Harness { state: State.new() }
+        let sh = ui.FakeShell {}
+        app.state.number.set("079-CP-0123")
+        send(mut app.state, .Submit)
+        send(mut app.state, .Replied { search: 0, reply: Reply { court: 1, answer: .Found { case: Case { decided: "2080-02-16" } } } })
+        send(mut app.state, .Finished)
+        send(mut app.state, .OpenCase { court: 1 })
+        frame(mut scene, app, mut sh)
+        let facts = ui.key("root").child("page").child("results").child("body").child("about").child("case").index(1).child("facts").child("lane")
+        click(mut scene, mut app, mut sh, facts.child("actions").child("judgment").child("go"))
+        assert app.state.reading.step is .Loading
+
+        send(mut app.state, .Drawn { image: ui.ImageId.none() })
+        frame(mut scene, app, mut sh)
+        assert scene.rect_of(captcha_field()).is_some()
+        send(mut app.state, .Read { news: .Ready { path: "/tmp/judgment.pdf", source: "/tmp/judgment.pdf" } })
+        frame(mut scene, app, mut sh)
+        let .Some(slot) = scene.surface(PAGE_SLOT) else { assert false; return }
+        assert slot.visible
+        assert slot.rect == judgment_rect(w, h)
+        assert slot.rect.w >= 590.0
+    }
+}

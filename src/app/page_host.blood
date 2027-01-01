@@ -1,0 +1,29 @@
+/// The app's side of `mac/page.m`: the judgment laid over the window, and the CAPTCHA's pixels.
+namespace legal_blood
+
+extern service PageHost {
+    fn show(host: u64, path: [u8], x: f64, y: f64, w: f64, h: f64) = "legal_page_show"
+    fn hide() = "legal_page_hide"
+    fn pixels(path: [u8], mut out: [u8]) -> u64 = "legal_image_pixels"
+}
+
+/// Room for a CAPTCHA many times the size the site draws today.
+const CAPTCHA_BYTES: u64 = 4194304
+
+fn show_page(host: u64, path: str, at: ui.Rect) needs { PageHost } {
+    PageHost.show(host, path, at.x.to_f64(), at.y.to_f64(), at.w.to_f64(), at.h.to_f64())
+}
+
+/// Puts the image at `path` on the window in place of `old`. Returns `ui.ImageId.none()` if it can't be read.
+fn upload_captcha(mut w: ui.Window, old: ui.ImageId, path: str) -> ui.ImageId needs { ui.WindowHost, PageHost } {
+    let rgba = std.Vec.filled(CAPTCHA_BYTES, 0)
+    let texels: [u8] = rgba.view_of_mut()
+    let size = PageHost.pixels(path, mut texels)
+    if size == 0 { return .none() }
+    w.replace_image(old, rgba, size >> 32, size & 0xFFFFFFFF)
+}
+
+/// Keeps the judgment over its space in the window, and off every other page.
+fn place_page(s: State, host: u64, info: ui.WindowInfo) needs { PageHost } {
+    if s.shows_judgment() { show_page(host, s.reading.file, judgment_rect(info.w, info.h)) } else { PageHost.hide() }
+}

@@ -1,0 +1,11 @@
+namespace legal_blood
+
+test "court ids are unique within a level" {
+    let courts = all_courts()
+    assert courts.len() == 96
+    for i in 0..courts.len() {
+        for j in (i + 1)..courts.len() {
+            assert courts[i].level != courts[j].level || courts[i].id != courts[j].id
+        }
+    }
+}

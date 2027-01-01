@@ -1,0 +1,70 @@
+namespace legal_blood
+
+fn listing(number: str, last: str) -> str {
+    "<h3 id=\"uploadStatus\">१ वटा रेकर्ड भेटियो</h3><table><tr><th>क्र.सं.</th><th>दर्ता नं.</th></tr>
+    <tr><td>१</td><td>$number</td><td>५८९२९५</td><td align=\"center\">$last</td></tr></table>"
+}
+
+test "the listing leads to the file the court uploaded" {
+    let link = "<div style='display:none;'>CaseNo='079-CP-0123'</div><a href=\"https://supremecourt.gov.np/cp/assets/uploads/6_high 589295.DOC\">हेर्नुहोस</a>"
+    let found = read_listing(listing("०७९-CP-०१२३", link), "079-CP-0123")
+    assert found == Listing.File { url: "https://supremecourt.gov.np/cp/assets/uploads/6_high%20589295.DOC" }
+    // A lone row is the answer to the number that was asked for, however the court writes it.
+    assert read_listing(listing("७९ सि.पि. १२३", link), "079-CP-0123") is .File { .. }
+    let two = "${listing("०७९-CP-०१२४", link)}${listing("०७९-CP-०१२५", link)}"
+    assert read_listing(two, "079-CP-0123") is .Missing
+}
+
+test "links are followed however the page writes them" {
+    for (href, url) in [
+        ("href='assets/uploads/a.pdf'", "https://supremecourt.gov.np/cp/assets/uploads/a.pdf")
+        ("href = \"/web/files/a.docx\"", "https://supremecourt.gov.np/web/files/a.docx")
+        ("href=\"download.php?id=12&amp;c=77\"", "https://supremecourt.gov.np/cp/download.php?id=12&c=77")
+        ("href=\"http://www.supremecourt.gov.np/cp/a.doc\"", "https://supremecourt.gov.np/cp/a.doc")
+    ] {
+        assert read_listing(listing("०७९-CP-०१२३", "<a href=\"javascript:void(0)\">x</a><a $href>y</a>"), "079-CP-0123") == Listing.File { url: url.clone() }
+    }
+}
+
+test "a listing without a usable file says so" {
+    assert read_listing(listing("०७९-CP-०१२३", ""), "079-CP-0123") is .NotUploaded
+    for bad in ["https://example.com/cp/assets/uploads/a.doc", "https://supremecourt.gov.np/cp/assets/uploads/../a.doc"] {
+        assert read_listing(listing("०७९-CP-०१२३", "<a href=\"$bad\">हेर्नुहोस</a>"), "079-CP-0123") is .NotUploaded
+    }
+    assert read_listing("<h3 id=\"uploadStatus\"></h3>", "079-CP-0123") is .Missing
+}
+
+test "a wrong CAPTCHA comes back without a listing" {
+    assert read_listing("\n\n", "079-CP-0123") is .Refused
+}
+
+test "the CAPTCHA image is found on the form" {
+    let page = "<img src=\"https://supremecourt.gov.np/cp/assets/captcha/1798779289.5564.jpg\" alt=\"CAPTCHA Image\"><br>"
+    assert captcha_url(page) == .Some("https://supremecourt.gov.np/cp/assets/captcha/1798779289.5564.jpg")
+    assert captcha_url("<p>down for maintenance</p>").is_none()
+}
+
+test "a file is recognized by what's in it, not by its name" {
+    assert true_extension(b"%PDF-1.7", "doc") == "pdf"
+    assert true_extension(b"\xD0\xCF\x11\xE0\xA1\xB1", "php") == "doc"
+    assert true_extension(b"PK\x03\x04....", "") == "docx"
+    assert true_extension(b"PK\x03\x04....", "xlsx") == "xlsx"
+    assert true_extension(b"{\\rtf1", "doc") == "rtf"
+    assert true_extension(b"\xFF\xD8\xFF\xE0", "pdf") == "jpg"
+    assert true_extension(b"\xEF\xBB\xBF <html>", "doc") == "html"
+    assert true_extension(b"MZ\x90", "doc").is_empty()
+    assert known_form("exe") is .Unknown
+    assert extension("https://x.y/file").is_empty()
+    assert extension("https://x/a.b/c.DOCX?v=1.2") == "docx"
+}
+
+test "each court is asked for by the number the judgments page uses" {
+    for court in all_courts() {
+        assert court.judgments > 0
+        let args = answer_args(court, "079-CP-0123", "AB 1&")
+        if court.english == "Kathmandu District Court" { assert args[1].starts_with("court_type=D&court_id=70&") }
+        if court.english == "High Court Patan" { assert args[1].starts_with("court_type=A&court_id=6&") }
+        if court.level is .Supreme { assert args[1].starts_with("court_type=S&court_id=264&") }
+        assert args[5] == "captcha=AB 1&"
+    }
+}

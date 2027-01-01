@@ -1,0 +1,90 @@
+/// Keeps the clients and their saved judgments on this Mac.
+namespace legal_blood
+
+/// `clients.json` and a folder of judgments, both inside `folder`.
+pub struct Store {
+    pub folder: str
+    /// False when what's on disk couldn't be read, so that it's never written over.
+    pub writable: bool = true
+}
+
+pub struct Loaded { pub book: Book, pub trouble: str }
+
+/// Something to do with a judgment's file.
+@derive(Eq)
+pub enum Filing {
+    Keep { court: str, number: str, from: str }
+    Drop { file: str }
+}
+
+pub fn store_folder() -> str needs { std.sys.Env } {
+    "${std.sys.home_dir() ?? std.sys.temp_dir()}/Library/Application Support/Legal Blood"
+}
+
+fn clients_file(s: Store) -> str { "${s.folder}/clients.json" }
+
+pub fn Store.judgment_path(s: Store, file: str) -> str { "${s.folder}/judgments/$file" }
+
+/// Reads the clients. A damaged file is set aside under another name, never replaced.
+pub fn Store.load(mut s: Store) -> Loaded needs { std.sys.Fs } {
+    let path = clients_file(s)
+    let there = std.sys.Fs.exists(path) ?? true
+    if !there { return Loaded { book: Book {}, trouble: "" } }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        _ => {
+            s.writable = false
+            return Loaded { book: Book {}, trouble: "Couldn't open the saved clients" }
+        }
+    }
+    let book = try { std.json.decode<Book>(text)? } catch { _ => return s.set_aside(path) }
+    Loaded { book: move book, trouble: "" }
+}
+
+fn Store.set_aside(mut s: Store, path: str) -> Loaded needs { std.sys.Fs } {
+    for n in 1u64..1000 {
+        let name = "clients-damaged-$n.json"
+        if std.sys.Fs.exists("${s.folder}/$name") ?? true { continue }
+        let moved = try { std.sys.Fs.rename(path, "${s.folder}/$name")?; true } catch { _ => false }
+        if !moved { break }
+        return Loaded { book: Book {}, trouble: "The saved clients couldn't be read. They're in $name" }
+    }
+    s.writable = false
+    Loaded { book: Book {}, trouble: "The saved clients couldn't be read" }
+}
+
+/// Writes the clients, replacing the old file only once the new one is complete.
+pub fn Store.write(s: Store, book: Book) -> bool needs { std.sys.Fs } {
+    if !s.writable { return false }
+    let text = std.json.encode(book)
+    try {
+        std.sys.Fs.make_dir_all(s.folder)?
+        std.sys.Fs.write_atomic(clients_file(s), text)?
+        true
+    } catch { _ => false }
+}
+
+/// A plain name for a case's judgment, whatever letters its number has.
+pub fn judgment_name(court: str, number: str, extension: str) -> str {
+    let out = "$court-"
+    for i in 0..number.len() {
+        let b = number.byte(i)
+        out.push(if b < 128 && (is_alnum(b) || b == '-') { number[i..i + 1] } else if b < 128 { "_" } else { "${b.to_u64()}" })
+    }
+    "$out.$extension"
+}
+
+/// Copies a judgment in and returns its name there, or `""` if that didn't work.
+pub fn Store.keep_judgment(s: Store, court: str, number: str, from: str) -> str needs { std.sys.Fs } {
+    if !s.writable { return "" }
+    let name = judgment_name(court, number, extension(from))
+    try {
+        std.sys.Fs.make_dir_all("${s.folder}/judgments")?
+        let _ = std.sys.Fs.copy_file(from, s.judgment_path(name))?
+        name
+    } catch { _ => "" }
+}
+
+pub fn Store.drop_judgment(s: Store, file: str) needs { std.sys.Fs } {
+    if !s.writable || file.is_empty() || file.contains("/") { return }
+    std.sys.Fs.remove(s.judgment_path(file)) ?? ()
+}

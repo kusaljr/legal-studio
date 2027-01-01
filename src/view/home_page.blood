@@ -1,0 +1,180 @@
+/// The page the app opens on: the clients, arranged on a board.
+namespace legal_blood
+
+const MOST_RECENT: u64 = 6
+
+/// The space around a column's cards and between the columns.
+const COLUMN_PAD: f32 = 10.0
+const COLUMN_GAP: f32 = 16.0
+const COLUMN_HEAD_H: f32 = 36.0
+
+/// Every card has the same height, which is how a drag knows where it is.
+const CARD_H: f32 = 92.0
+const CARD_GAP: f32 = 8.0
+
+const BOARD_HEAD_H: f32 = 72.0
+const RECENT_H: f32 = 46.0
+
+fn home_page(s: State, mut v: ui.View<Msg>) {
+    let inset = v.style(ui.Style { pad: ui.Insets.xy(EDGE, 0.0) })
+    v.col("home", ui.Box { w: .Fill, h: .Fill, style: inset }) { mut v =>
+        let latest = recent_searches(s)
+        if !s.problem.is_empty() {
+            gap(mut v, "g0", 14.0)
+            problem_line(s, mut v)
+        }
+        if !latest.is_empty() { recent(s, latest, mut v) }
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: BOARD_HEAD_H }, gap: 10.0, align: .Center }) { mut v =>
+            write(mut v, "title", "Clients", 22.0, ui.FACE_SEMIBOLD, INK)
+            write(mut v, "count", "${s.book.clients.len()}", 15.0, ui.FACE_REGULAR, FAINT)
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            field(mut v, "find", "Find a client", s.find, .Fixed { pt: 240.0 }, |move change| .Find { change: move change })
+            dark_button(mut v, "new", "New client", 108.0, .NewClient)
+        }
+        v.scroll("board", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let most: u64 = 0
+            for stage in stages() { most = std.num.max(most, s.column(stage).len()) }
+            let above = HEADER_H + 1.0 + BOARD_HEAD_H + EDGE + if latest.is_empty() { 0.0 } else { RECENT_H }
+            let h = std.num.max(COLUMN_HEAD_H + COLUMN_PAD + most.to_f32() * (CARD_H + CARD_GAP) + CARD_GAP, v.height() - above)
+            let to = landing(s)
+            v.row("columns", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: COLUMN_GAP }) { mut v =>
+                for stage in stages() { column(s, stage, if s.drag.on && to.stage == stage { .Some(to.row) } else { .None }, mut v) }
+            }
+            gap(mut v, "end", EDGE)
+        }
+    }
+}
+
+/// One stage's clients. `land` is how many of its other cards stay above the one being dragged.
+fn column(s: State, stage: Stage, land: Option<u64>, mut v: ui.View<Msg>) {
+    let ids = s.column(stage)
+    let back = v.style(ui.Style {
+        bg: .Some(rgb(if land.is_some() { WASH } else { SIDE })), radius: 14.0
+        pad: ui.Insets { left: COLUMN_PAD, top: 0.0, right: COLUMN_PAD, bottom: COLUMN_PAD }
+    })
+    // Where the line goes, counting the dragged card, which is still in its old place.
+    let line = land
+    if land is .Some(row) {
+        for i in 0..ids.len() {
+            if ids[i] != s.drag.client { continue }
+            line = if row == i { .None } else if row > i { .Some(row + 1) } else { .Some(row) }
+        }
+    }
+    v.col(stage.label(), ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+        let inset = v.style(ui.Style { pad: ui.Insets.xy(6.0, 0.0) })
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: COLUMN_HEAD_H }, gap: 8.0, align: .Center, style: inset }) { mut v =>
+            let dot = v.style(ui.Style { bg: .Some(rgb(stage_color(stage))), radius: 4.0 })
+            v.rect("dot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: dot })
+            write(mut v, "name", stage.label(), 13.5, ui.FACE_SEMIBOLD, INK)
+            write(mut v, "count", "${ids.len()}", 13.0, ui.FACE_REGULAR, FAINT)
+        }
+        if s.book.clients.is_empty() && stage == .New {
+            v.row("none", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, style: inset }) { mut v =>
+                write(mut v, "text", "No clients yet", 13.5, ui.FACE_REGULAR, MUTED)
+            }
+        }
+        for i in 0..ids.len() {
+            slot(mut v, i, line == .Some(i))
+            v.stack_ix(ids[i], ui.Box { w: .Fill, h: .Fixed { pt: CARD_H } }) { mut v => card(s, ids[i], mut v) }
+        }
+        slot(mut v, ids.len(), line == .Some(ids.len()))
+    }
+}
+
+pub fn stage_color(stage: Stage) -> u32 {
+    match stage { .New => 0x3B7DDD, .Active => 0x2E9E62, .Closed => 0xA5A5A0 }
+}
+
+/// The gap above a card, with a line in it when the dragged card would land there.
+fn slot(mut v: ui.View<Msg>, i: u64, here: bool) {
+    v.col("slot-$i", ui.Box { w: .Fill, h: .Fixed { pt: CARD_GAP } }) { mut v =>
+        if here {
+            gap(mut v, "above", 3.0)
+            let st = v.style(ui.Style { bg: .Some(rgb(0x3B7DDD)), radius: 1.0 })
+            v.rect("line", ui.Box { w: .Fill, h: .Fixed { pt: 2.0 }, style: st })
+        }
+    }
+}
+
+fn card(s: State, id: u64, mut v: ui.View<Msg>) {
+    let at = s.book.at(id) ?? return
+    let c = s.book.clients[at]
+    let lifted = s.drag.on && s.drag.client == id
+    let hit = v.style(ui.Style {
+        font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(0xFFFFFF)), hover_bg: .Some(rgb(0xFFFFFF)), pressed_bg: .Some(rgb(0xFFFFFF))
+        border: .Some(rgb(LINE)), hover_border: .Some(rgb(0xC9C9C4)), border_w: 1.0, radius: 12.0, opacity: if lifted { 0.4 } else { 1.0 }
+    })
+    v.button_box("open", shown_name(c), .Fill, .Fill, hit, .OpenClient { client: id })
+    v.on_drag(|e| .Some(.Dragged { client: id, event: e }))
+    card_face(s, c, if lifted { 0.4 } else { 1.0 }, mut v)
+}
+
+/// What's written on a client's card.
+fn card_face(s: State, c: Client, opacity: f32, mut v: ui.View<Msg>) {
+    let inset = v.style(ui.Style { pad: ui.Insets.xy(14.0, 12.0), opacity })
+    v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, style: inset }) { mut v =>
+        v.decorative()
+        avatar(mut v, c, 38.0)
+        v.col("text", ui.Box { w: .Fill }) { mut v =>
+            one_line(mut v, "name", shown_name(c), 15.0, ui.FACE_MEDIUM, INK, 24.0)
+            if c.cases.is_empty() {
+                one_line(mut v, "contact", if c.phone.is_empty() { "No cases" } else { c.phone }, 12.5, ui.FACE_REGULAR, MUTED, 20.0)
+            } else {
+                let last = c.cases[c.cases.len() - 1]
+                v.row("case", ui.Box { w: .Fill, h: .Fixed { pt: 21.0 }, gap: 8.0, align: .Center }) { mut v =>
+                    write(mut v, "number", last.number, 12.5, ui.FACE_MEDIUM, MUTED)
+                    let court = match s.court_by_key(last.court) { .Some(i) => s.courts[i].name.clone(), .None => "" }
+                    one_line(mut v, "court", court, 12.5, ui.FACE_REGULAR, MUTED, 20.0)
+                }
+                v.row("more", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, gap: 8.0, align: .Center }) { mut v =>
+                    stage(last.case, 12.0, mut v)
+                    v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+                    if c.cases.len() > 1 { write(mut v, "cases", "${c.cases.len()} cases", 12.0, ui.FACE_REGULAR, FAINT) }
+                }
+            }
+        }
+    }
+}
+
+/// The card under the pointer, above everything else.
+fn drag_layer(s: State, mut v: ui.View<Msg>) {
+    let found = s.book.at(s.drag.client) ?? return
+    let c = s.book.clients[found]
+    let at = s.drag.from
+    let left = std.num.max(at.x + s.drag.dx, 0.0)
+    let top = std.num.max(at.y + s.drag.dy, 0.0)
+    let layer = v.style(ui.Style { overlay: true, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 } })
+    v.col("drag", ui.Box { w: .Fill, h: .Fill, style: layer }) { mut v =>
+        v.decorative()
+        let st = v.style(ui.Style {
+            bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(0xC9C9C4)), border_w: 1.0, radius: 12.0, shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.18
+        })
+        v.stack("card", ui.Box { w: .Fixed { pt: at.w }, h: .Fixed { pt: CARD_H }, style: st }) { mut v => card_face(s, c, 1.0, mut v) }
+    }
+}
+
+fn shown_name(c: Client) -> str { if c.name.is_empty() { "No name" } else { c.name.clone() } }
+
+/// The latest searches, newest first, with repeats left out.
+fn recent_searches(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0..s.searches.len() {
+        let at = s.searches.len() - 1 - k
+        let q = s.searches[at]
+        let repeat = false
+        for i in out { if s.searches[i].number == q.number && s.searches[i].scope == q.scope { repeat = true } }
+        if !repeat && !q.saved && out.len() < MOST_RECENT { out.push(at) }
+    }
+    out
+}
+
+fn recent(s: State, latest: Vec<u64>, mut v: ui.View<Msg>) {
+    let strip = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 14.0, right: 0.0, bottom: 0.0 }, clip_children: true })
+    v.row("recent", ui.Box { w: .Fill, h: .Fixed { pt: RECENT_H }, gap: 8.0, align: .Center, style: strip }) { mut v =>
+        for at in latest {
+            v.stack_ix(at, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 } }) { mut v =>
+                symbol_button(mut v, "open", "clock", s.searches[at].number, FAINT, 220.0, .Show { search: at })
+            }
+        }
+    }
+}

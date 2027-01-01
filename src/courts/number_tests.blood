@@ -1,0 +1,11 @@
+namespace legal_blood
+
+test "case numbers are accepted in the ways people type them" {
+    assert parse_number("079-CP-0123") == Option.Some("079-CP-0123")
+    assert parse_number(" ०७९-cp-१२३ ") == Option.Some("079-CP-0123")
+    assert parse_number("79/wo/1") == Option.Some("079-WO-0001")
+    assert parse_number("hello").is_none()
+    assert parse_number("079-CP").is_none()
+    assert parse_number("079-C&P-0123").is_none()
+    assert parse_number("").is_none()
+}
