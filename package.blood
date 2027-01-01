@@ -9,9 +9,9 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["legal_*"]
         macos: Link {
-            c_sources: ["mac/page.m"]
+            c_sources: ["mac/page.m", "mac/files.m", "mac/phone.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]
-            frameworks: ["AppKit", "ImageIO", "PDFKit", "WebKit"]
+            frameworks: ["AppKit", "CoreImage", "ImageIO", "PDFKit", "Quartz", "UniformTypeIdentifiers", "Vision", "WebKit"]
         }
     } }
 }

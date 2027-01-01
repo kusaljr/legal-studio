@@ -55,7 +55,7 @@ fn case_page(s: State, at: u64, k: u64, mut v: ui.View<Msg>) {
         if split {
             let rule = v.style(ui.Style { bg: .Some(rgb(LINE)) })
             v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: rule })
-            if asking { ask_panel(s, mut v) } else { judgment_panel(s, mut v) }
+            if asking { ask_panel(s, v.width() - w - EDGE * 2.0 - 1.0, mut v) } else { judgment_panel(s, mut v) }
         }
     }
 }

@@ -1,0 +1,158 @@
+/// A client's files: the grid on their page, and the window for sharing them with another device.
+namespace legal_blood
+
+const TILE_W: f32 = 168.0
+const TILE_PICTURE_H: f32 = 116.0
+const TILE_GAP: f32 = 16.0
+
+/// How many files there have to be before there's a field to find one.
+const MANY_FILES: u64 = 8
+
+/// The client's files, in as many columns as fit in `w`.
+fn files_part(s: State, c: Client, w: f32, mut v: ui.View<Msg>) {
+    v.row("files-head", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center }) { mut v =>
+        title(mut v, "title", "Files", 17.0)
+        if !c.files.is_empty() { write(mut v, "count", "${c.files.len()}", 15.0, ui.FACE_REGULAR, FAINT) }
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        symbol_button(mut v, "phone", "iphone", "Link device", INK, 160.0, .OpenPhone)
+        symbol_button(mut v, "add", "plus", "Add files", INK, 160.0, .ChooseFiles)
+    }
+    if c.files.is_empty() {
+        write(mut v, "no-files", "No files", 13.5, ui.FACE_REGULAR, MUTED)
+        return
+    }
+    gap(mut v, "files-g1", 6.0)
+    files_filter(s, c, mut v)
+    let wanted = lowered(s.files.find.value.trim())
+    let shown = c.files.filter { f => f.matches(wanted, s.files.kind) }
+    gap(mut v, "files-g2", 12.0)
+    if shown.is_empty() {
+        write(mut v, "none-found", "No files found", 13.5, ui.FACE_REGULAR, MUTED)
+        return
+    }
+    let columns = std.num.max(((w + TILE_GAP) / (TILE_W + TILE_GAP)).to_u64(), 1)
+    v.col("files", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+        let i: u64 = 0
+        while i < shown.len() {
+            v.row_ix(i, ui.Box { w: .Fill, gap: TILE_GAP }) { mut v =>
+                for k in i..std.num.min(i + columns, shown.len()) { file_tile(s, c.id, shown[k], mut v) }
+            }
+            i += columns
+        }
+    }
+}
+
+/// The kinds there are, and a field to find a file by its name once there are many.
+fn files_filter(s: State, c: Client, mut v: ui.View<Msg>) {
+    v.row("files-filter", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 4.0, align: .Center }) { mut v =>
+        kind_choice(mut v, "All", s.files.kind.is_none(), .None)
+        for kind in file_kinds() {
+            let any = false
+            for f in c.files { if file_kind(f.name) == kind { any = true } }
+            if any { kind_choice(mut v, kind.label(), s.files.kind == .Some(kind), .Some(kind)) }
+        }
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        if c.files.len() > MANY_FILES || !s.files.find.value.is_empty() {
+            field(mut v, "find", "Find a file", s.files.find, .Fixed { pt: 168.0 }, |move change| .FindFile { change: move change })
+        }
+    }
+}
+
+fn kind_choice(mut v: ui.View<Msg>, label: str, here: bool, kind: Option<FileKind>) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(13.0, if here { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), color: .Some(rgb(if here { INK } else { MUTED }))
+        bg: .Some(if here { rgb(HOVER) } else { ui.Color.clear() }), hover_bg: .Some(rgb(HOVER)), radius: CORNER, pad: ui.Insets.xy(11.0, 6.0)
+    })
+    v.button_box(label, label, .Hug, .Fixed { pt: 30.0 }, st, .ListFiles { kind })
+    v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+fn file_tile(s: State, client: u64, f: ClientFile, mut v: ui.View<Msg>) {
+    v.stack(f.name, ui.Box { w: .Fixed { pt: TILE_W }, h: .Fixed { pt: TILE_PICTURE_H + 48.0 } }) { mut v =>
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(WASH)), radius: 10.0 })
+        v.button_box("open", f.name, .Fill, .Fill, hit, .OpenFile { name: f.name.clone() })
+        v.col("face", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            v.decorative()
+            file_picture(s, client, f.name, TILE_W, TILE_PICTURE_H, mut v)
+            let inset = v.style(ui.Style { pad: ui.Insets.xy(4.0, 0.0) })
+            v.col("about", ui.Box { w: .Fill, style: inset }) { mut v =>
+                one_line(mut v, "name", plain_name(f.name), 13.0, ui.FACE_MEDIUM, INK, 21.0)
+                one_line(mut v, "added", f.added, 12.0, ui.FACE_REGULAR, FAINT, 17.0)
+            }
+        }
+    }
+}
+
+/// A photo or a page as it looks, or a symbol for what the file is.
+fn file_picture(s: State, client: u64, name: str, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let image = s.thumb(client, name) ?? ui.ImageId.none()
+    let st = v.style(ui.Style { bg: .Some(rgb(if file_kind(name) is .Draft { COVER } else { WASH })), border: .Some(rgb(LINE)), border_w: 1.0, radius: 8.0, clip_children: true })
+    v.stack("picture", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st }) { mut v =>
+        if !image.is_none() {
+            let round = v.style(ui.Style { radius: 7.0 })
+            v.image_styled("image", ui.Size { w: w - 2.0, h: h - 2.0 }, image, round)
+            return
+        }
+        let size = std.num.min(h * 0.42, 34.0)
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.system_symbol("kind", file_symbol(name), size + 4.0, size, ui.FACE_REGULAR, .Color { color: rgb(if file_kind(name) is .Draft { CLOTH } else { MUTED }) })
+        }
+    }
+}
+
+fn file_symbol(name: str) -> str {
+    match file_kind(name) {
+        .Photo => "photo"
+        .Draft => "doc.text"
+        .Paper => match extension(name) { "xls" | "xlsx" => "tablecells", "pdf" => "doc.richtext", _ => "doc" }
+    }
+}
+
+const CODE_SIDE: f32 = 240.0
+
+/// The code another device scans, over everything else.
+fn phone_layer(s: State, mut v: ui.View<Msg>) {
+    let p = s.phone
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.28)) })
+    v.stack("phone", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .ClosePhone)
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let card = v.style(ui.Style {
+                bg: .Some(rgb(0xFFFFFF)), radius: 16.0, shadow_blur: 36.0, shadow_dy: 12.0, shadow_alpha: 0.24, pad: ui.Insets.all(28.0)
+            })
+            v.col("card", ui.Box { w: .Fixed { pt: 360.0 }, gap: 18.0, align: .Center, style: card }) { mut v =>
+                let name = match s.book.at(p.client) { .Some(at) => shown_name(s.book.clients[at]), .None => "" }
+                let top = v.style(ui.Style { font: ui.Font.sized(19.0, NEPALI_FACE + ui.FACE_SEMIBOLD), color: .Some(rgb(INK)), text_align: .Some(.Center) })
+                v.text_box("name", name, .Fill, .Fixed { pt: 30.0 }, top)
+                if p.address.is_empty() && s.chores.is_empty() {
+                    gap(mut v, "above", 40.0)
+                    write(mut v, "offline", "This Mac isn't on Wi-Fi", 14.0, ui.FACE_REGULAR, RED)
+                    outline_button(mut v, "again", "Try again", .OpenPhone)
+                    gap(mut v, "below", 40.0)
+                } else {
+                    v.image("code", ui.Size { w: CODE_SIDE, h: CODE_SIDE }, p.code)
+                    v.row("status", ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, gap: 9.0, align: .Center }) { mut v =>
+                        if p.received > 0 && !(p.step is .Receiving) {
+                            v.system_symbol("done", "checkmark.circle.fill", 17.0, 14.0, ui.FACE_MEDIUM, .Color { color: rgb(GREEN) })
+                        } else {
+                            ui.kit.spinner(mut v, "busy", 14.0, rgb(MUTED))
+                        }
+                        write(mut v, "text", phone_status(p), 14.0, ui.FACE_MEDIUM, if p.received > 0 { GREEN } else { MUTED })
+                    }
+                }
+                if !p.address.is_empty() { outline_button(mut v, "copy", "Copy link", .Copy { text: p.address.clone() }) }
+                main_button(mut v, "close", "Done", CODE_SIDE, .ClosePhone)
+            }
+        }
+    }
+}
+
+fn phone_status(p: PhonePanel) -> str {
+    let files = plural(p.received, "file", "files")
+    match p.step {
+        .Receiving => if p.received > 0 { "Receiving, $files added" } else { "Receiving" }
+        _ if p.received > 0 => "$files added"
+        .Connected => "Device connected"
+        .Waiting => "Waiting for a scan or AirDrop"
+    }
+}

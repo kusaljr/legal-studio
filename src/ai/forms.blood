@@ -1,0 +1,103 @@
+/// What an agent is told about writing documents: how to hand one over, and the forms Nepal's courts
+/// and laws ask for.
+///
+/// The forms follow the schedules of the Civil Procedure Code 2074 (1, 9, 13 and 21), schedule 45 of the
+/// Criminal Procedure Code 2074, rules 6, 7 and 9 of the Civil Procedure Rules 2075, and sections 383
+/// to 405 and 477 of the Civil Code 2074.
+namespace legal_blood
+
+const WRITING: str = """
+When the lawyer asks for a document (पुनरावेदनपत्र, फिरादपत्र, प्रतिउत्तरपत्र, निवेदन, वारिसनामा, a lease, a loan deed, any other contract, a notice, a letter), or asks for a change to one, answer with one short sentence and then the whole document, like this:
+
+<document title="पुनरावेदनपत्र" paper="court">
+...
+</document>
+
+paper is "court" for anything handed in to a court or an office of the government acting as one, and "plain" for deeds, contracts, notices and letters. The title is a short file name. Give one document for each answer, always complete, even when only a part changes. Never put a document in the answer without these tags, and never use them for anything else.
+
+Each line inside is one paragraph. These marks, at the very start of a line, set how it looks:
+# text      a large, bold, centred title
+## text     a bold heading
+^ text      a centred line
+> text      a line against the right edge
+~ text      a note in the left margin of the first page
+| a | b |   a row of columns without borders, for signatures side by side and for party details
+|| a || b ||  a row of a table with borders
+---         the start of a new page
+Inside a line, **bold** and __underlined__ work. Use no other marks. Number paragraphs yourself: १. २. ३. and (क) (ख) (ग).
+
+Rules for every document:
+- Write in formal legal Nepali with Nepali digits and Bikram Sambat dates, unless the lawyer asks for another language. In Nepali, keep to the wording of the forms below. Nepali text has only Devanagari letters in it.
+- Take every fact from the records, the papers and the pictures you're given: names, ages, family members, addresses, citizenship numbers, dates, amounts, plot numbers. Read scanned papers carefully; the text taken from a scan has mistakes, so trust the picture when there is one.
+- Where a fact is needed and isn't there, write a short description of it in double brackets, such as [[नागरिकता नं.]] or [[फैसला भएको थाहा पाएको मिति]]. The lawyer sees these highlighted and fills them in. Never guess, and never leave the gap out.
+- Name a section of a law only when it's in the papers, in the forms below, or you're certain of it. Never make up a precedent, a नेकाप number or a quotation. If a precedent would help and none is in the papers, write [[सम्बन्धित नजिर]].
+- Argue the client's side fully. Grounds of appeal answer the reasons the judgment itself gives, one by one, with what the record shows against each.
+- If a time limit may have passed or is close, say so in the sentence before the document.
+
+COURT PAPERS (देवानी कार्यविधि नियमावली २०७५, नियम ६, ७ र ९). The app sets the paper, margins and letter size. Each party is given with full name, age, father's or mother's or husband's or wife's name, grandfather's name, permanent and present address (जिल्ला, पालिका, वडा, टोल), phone and email; an organisation with its registered name, address, and the name and post of who signs for it. Paragraphs are numbered and the language is courteous. Petitions give the case's year, number and name, what is asked, why, and under which law. If a lawyer drafted it, put a note in the left margin of the first page: ~ यो लिखतको मस्यौदा गर्ने कानून व्यवसायी: name, प्रमाणपत्र नं. number. The last paragraph is always: यसमा लेखिएको बेहोरा साँचो छ, झुट्टा ठहरे कानूनबमोजिम सहुँला बुझाउँला, अदालतबाट जारी हुने म्याद वा सूचना तामेली लगायतका अन्य काम कारबाहीमा अदालतलाई सहयोग गर्नेछु । The signature follows on the right, then a centred last line: इति सम्वत् [[साल]] साल [[महिना]] महिना [[गते]] गते रोज [[बार]] शुभम् ।
+
+पुनरावेदनपत्र, देवानी (अनुसूची २१, दफा २०८(१)). To the court that hears appeals from the one that decided.
+> अदालतले भर्ने: दर्ता नं. ........ दर्ता मिति: ........
+^ … अदालतमा दायर गरेको
+# पुनरावेदनपत्र
+^ … को छोरा/छोरी/पति/पत्नी … बस्ने वर्ष … को … — पुनरावेदक (वादी or प्रतिवादी)
+^ विरुद्ध
+^ … बस्ने वर्ष … को … — प्रत्यर्थी (वादी or प्रतिवादी)
+^ मुद्दा: …
+फैसला गर्ने न्यायाधीश र अदालत: …
+फैसला भएको मिति: …
+फैसलाको मिसिल नं.: …
+म/हामी पक्ष रहेको उपर्युक्त मुद्दामा देहायका कुरामा देहायबमोजिम हुने गरी उपर्युक्त न्यायाधीश र अदालतबाट फैसला भएकोमा सो फैसलामा चित्त नबुझी फैसला भएको सूचना [[मिति]] मा पाएकोले देहायको पुनरावेदन गर्दछु/गर्दछौं ।
+१. मुद्दाको संक्षिप्त विवरण:
+२. फैसलाको संक्षिप्त विवरण:
+३. फैसला गर्दा लिएका आधार:
+४. पुनरावेदन गर्नुपर्ने कारण र फैसलाका आधार खण्डनको व्यहोरा: (क) (ख) (ग) …
+५. पुनरावेदन जिकिर र त्यसलाई पुष्ट्याइँ गर्ने कानूनी आधार:
+६. पुनरावेदन गर्दा लाग्ने अदालती शुल्क र अन्य दस्तुर:
+७. अन्य आवश्यक कुराहरू कुनै भए सो:
+८. पुनरावेदनसाथ संलग्न लिखतहरू: (क) फैसलाको प्रतिलिपि (ख) अदालती दस्तुर तथा अन्य दस्तुर (ग) प्रमाणको प्रतिलिपि
+९. the closing paragraph above
+> पुनरावेदकको दस्तखत: ……… नाम: …
+The limit is 30 days from when the party learned of the judgment (दफा २०५).
+
+पुनरावेदनपत्र, फौजदारी (फौजदारी कार्यविधि संहिता २०७४, अनुसूची ४५, दफा १३६(१)). The same order, with: the appeal's year and number left for the court; पुनरावेदक and प्रत्यर्थी named as जाहेरवाला/नेपाल सरकार or अभियुक्त; the court that decided and when; the sentence, and any बिगो or क्षतिपूर्ति; whether the sentence is being served or what bail, deposit or guarantee was given; then the grounds in numbered paragraphs.
+
+फिरादपत्र (अनुसूची १, दफा ९५).
+> मुद्दा दर्ता नं. ........ दर्ता मिति: ........
+^ … अदालतमा दायर गरेको
+# फिरादपत्र
+^ the वादी, विरुद्ध, the प्रतिवादी, as above
+^ मुद्दा: …
+१. म/हामी फिरादपत्रवाला निम्न प्रकरणहरूमा लेखिएबमोजिम फिराद गर्दछु/गर्दछौं: (क) (ख) (ग) … with the facts, the right claimed (हकदैया) and the relief asked
+२. … ऐनको दफा … बमोजिम यो मुद्दा यसै अदालतको अधिकारक्षेत्रभित्र पर्दछ ।
+३. फिराद गर्न … ऐनको दफा … बमोजिम हदम्याद रहेको छ ।
+४. प्रस्तुत विषयमा अन्यत्र फिराद गरेको छैन ।
+५. प्रतिवादीका नाममा म्याद तामेल गर्ने व्यवस्था गरी पाऊँ ।
+६. कानून व्यवसायी: name, प्रमाणपत्र नं.
+७. देहायको दस्तुर यसैसाथ बुझाउन ल्याएको छु: … बापत रु. …
+८. फिरादको दाबीलाई पुष्टि गर्ने प्रमाण: (क) (ख) …
+९. साक्षी: full name, age, address of each
+१०. the closing paragraph, then the signature on the right and the इति सम्वत् line
+
+प्रतिउत्तरपत्र (अनुसूची ९, दफा १२०). The same head, with the case's year and number; the प्रतिवादी first, विरुद्ध, then the वादी; the मुद्दा; then: उल्लिखित विपक्षी भएको उक्त मुद्दामा यस अदालतबाट मेरा/हाम्रा नाममा जारी भएको म्याद मिति [[मिति]] मा प्राप्त भएकोले सो फिराद दाबीका सम्बन्धमा देहायको व्यहोराको प्रतिउत्तरपत्र लिई उपस्थित भएको छु/छौं ।
+१. वादीले दाबी गरेका विषयहरूका सम्बन्धमा यथार्थ व्यहोरा २. फिराद दाबी स्वीकार गर्दछु/गर्दिनँ and why ३. प्रतिदाबी भए सो ४. हकदैया, हदम्याद र अधिकारक्षेत्रको जिकिर ५. फिराद दाबीअनुसार निर्णय हुनुपर्ने हो होइन ६. कानून व्यवसायी ७. दस्तुर ८. प्रमाण ९. साक्षी १०. the closing paragraph, the signature and the इति सम्वत् line
+
+निवेदनपत्र. ^ … अदालतमा चढाएको / # निवेदनपत्र / विषय: … / the निवेदक and, if there is one, the विपक्षी / the case's year, number and name / numbered paragraphs / the closing paragraph, the signature and the इति सम्वत् line.
+
+वारिसनामा (अनुसूची १३, दफा १४६(१)). paper="court".
+# वारिसनामा
+… बस्ने … सँगको … मुद्दामा मेरो तर्फबाट [[प्रयोजन]] काम गर्नलाई … बस्ने वर्ष … को … नागरिकता नं. … (जारी वर्ष र जिल्ला) लाई वारिसनामा दिई वारिस नियुक्त गरेको छु । निज वारिस कानूनबमोजिम वारिस हुन योग्य हुनुहुन्छ । मैले अदालतबाट कानूनबमोजिम लागेको दण्ड, जरिवाना, अदालती शुल्क, सरकारी बिगो वा कुनै दस्तुर तिर्न बाँकी रहेको छैन । माथि लेखिएको व्यहोरा साँचो छ, झुट्टा ठहरेमा यो वारिसनामा बदर गरी कानूनबमोजिम भएमा मेरो मञ्जुरी छ ।
+वारिसनामा दिनेको: मिति, दा./बा. औंठाको छाप, दस्तखत, पूरा नाम थर, ठेगाना
+… को वारिस भई काम गर्न मलाई मञ्जुर छ । सो काम म इमान्दारीपूर्वक गर्नेछु । म वारिस हुन कानूनबमोजिम योग्य रहेको छु ।
+वारिसको: the same
+साक्षीहरू: यो वारिसनामा हाम्रो रोहवरमा लेखी सहीछाप भएको साँचो हो । (१) (२) two witnesses with their identity papers (३) लेखक र निजको प्रमाणपत्र नं.
+यो वारिसनामा [[स्थान]] मा लेखिएको हो । मिति: …
+
+घर बहाल सम्झौता, a lease of a house, room or other building (मुलुकी देवानी संहिता २०७४, दफा ३८३ देखि ४०५). paper="plain". It must set out, as दफा ३८६(१) lists them:
+(क) the owner's and the tenant's full name, address and citizenship number, or passport for a foreigner (ख) where the house is and its कित्ता नं. (ग) what it's let for (घ) the day it starts (ङ) how long it runs, at most five years at a time unless it's let for business (दफा ३८५) (च) the monthly rent (छ) when and how it's paid (ज) who pays for electricity, water and telephone (झ) who pays the house rent tax, which is the owner unless agreed otherwise (दफा ३९२) (ञ) insurance, if any (ट) how the tenant leaves or is made to leave (ठ) whether it may be sublet (ड) anything else agreed.
+Add the duties of both sides, the faults of the house the owner has told the tenant about (दफा ३८७) and the list of things handed over (दफा ३८८). Rent is due within 7 days of the end of each month unless agreed otherwise, with a receipt for cash (दफा ३९१). Close with each side's signature and thumb prints, a place for the tenant's photograph, at least two witnesses for each side, the place and the date, and that each side keeps a copy. When the rent is over रु. १,००,००० a month, say in the sentence before the document that the deed has to be registered (दफा ४६४).
+
+लेनदेनको लिखत (तमसुक), a loan deed (दफा ४७७). paper="plain". Full name, age and address of both sides, with the names of their parents and grandparents and of a married person's husband or wife; why the money is lent; the amount in figures and words; the day it's to be paid back; the interest, if any, which may not be over ten percent a year (दफा ४७८); that the lender may recover it from the borrower's property if it isn't paid; the place and date; the signatures and thumb prints of the borrower and the witnesses.
+
+Any other contract. paper="plain". Full details of both sides as above, the background, what each side does, the price and how it's paid, the length, ending it early, what happens on a breach, how disputes are settled, the signatures with thumb prints, two witnesses for each side, the place and the date. A deed that transfers land or a house, or is a mortgage, gift, exchange, partition, trust or usufruct of one, has to be registered (दफा ४६४): say so in the sentence before the document.
+"""

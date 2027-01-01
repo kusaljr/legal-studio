@@ -1,4 +1,4 @@
-/// The settings: which AI apps to use, and with which model.
+/// The settings: which AI apps to use, with which model, and the lawyer named in court papers.
 namespace legal_blood
 
 fn settings_page(s: State, mut v: ui.View<Msg>) {
@@ -12,6 +12,7 @@ fn settings_page(s: State, mut v: ui.View<Msg>) {
         }
         v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             lane(mut v, "ai", .Hug, 0.0) { mut v => agent_rows(s, mut v) }
+            lane(mut v, "lawyer", .Hug, 0.0) { mut v => lawyer_rows(s, mut v) }
         }
     }
 }
@@ -25,7 +26,23 @@ fn agent_rows(s: State, mut v: ui.View<Msg>) {
     for agent in agents() {
         v.col(agent.command(), ui.Box { w: .Fill }) { mut v => agent_row(s, agent, mut v) }
     }
+    gap(mut v, "end", 14.0)
+}
+
+fn lawyer_rows(s: State, mut v: ui.View<Msg>) {
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center }) { mut v => title(mut v, "title", "Lawyer", 17.0) }
+    for field in lawyer_fields() {
+        v.row(field.label(), ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, gap: 12.0, align: .Center }) { mut v =>
+            let st = v.style(ink("", 13.5, ui.FACE_REGULAR, MUTED))
+            v.text_box("label", field.label(), .Fixed { pt: 110.0 }, .Hug, st)
+            lawyer_field(s, field, mut v)
+        }
+    }
     gap(mut v, "end", 40.0)
+}
+
+fn lawyer_field(s: State, f: LawyerField, mut v: ui.View<Msg>) {
+    field(mut v, "field", f.label(), s.lawyer[f.place()], .Fill, |move change| .EditLawyer { field: f, change: move change })
 }
 
 fn agent_row(s: State, agent: Agent, mut v: ui.View<Msg>) {

@@ -157,7 +157,7 @@ fn card_face(s: State, c: Client, opacity: f32, mut v: ui.View<Msg>) {
         v.col("text", ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 2.0, style: inset }) { mut v =>
             one_line(mut v, "name", shown_name(c), 16.0, ui.FACE_SEMIBOLD, INK, 25.0)
             if c.cases.is_empty() {
-                one_line(mut v, "contact", if c.phone.is_empty() { "No cases" } else { c.phone }, 13.0, ui.FACE_REGULAR, MUTED, 20.0)
+                one_line(mut v, "contact", if !c.phone.is_empty() { c.phone.clone() } else if c.files.is_empty() { "No cases" } else { plural(c.files.len(), "file", "files") }, 13.0, ui.FACE_REGULAR, MUTED, 20.0)
             } else {
                 let last = c.cases[c.cases.len() - 1]
                 v.row("case", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, gap: 8.0, align: .Center }) { mut v =>

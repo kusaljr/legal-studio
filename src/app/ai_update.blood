@@ -1,4 +1,4 @@
-/// How the AI settings and the questions about a case change.
+/// How the settings and the questions to an agent change.
 namespace legal_blood
 
 /// How many ticks apart the agents are checked while one is being signed in to: about 4 seconds.
@@ -8,7 +8,14 @@ fn open_settings(mut s: State) {
     s.settings = true
     s.picker = false
     s.picking = .None
+    for field in lawyer_fields() { s.lawyer[field.place()].set(s.preferences.lawyer.part(field)) }
     check_agents(mut s)
+}
+
+fn edit_lawyer(mut s: State, field: LawyerField, move change: ui.FieldChange) {
+    let _ = s.lawyer[field.place()].apply_change(change)
+    s.preferences.lawyer.set_part(field, s.lawyer[field.place()].value.trim())
+    s.preferences_changed = true
 }
 
 fn check_agents(mut s: State) {
@@ -33,16 +40,24 @@ fn switch_agent(mut s: State, agent: Agent) {
     s.preferences_changed = true
 }
 
-/// Opens the panel for the case on screen, or the settings if no agent is on yet.
+/// What a question asked from the page on screen is about.
+fn subject(s: State) -> Option<About> {
+    if s.shown is .Some(at) {
+        let court = s.searches[at].open ?? return .None
+        return .Some(.Case { search: at, court })
+    }
+    let at = s.open_client() ?? return .None
+    .Some(.Client { client: s.book.clients[at].id })
+}
+
+/// Opens the panel for what's on screen, or the settings if no agent is on yet.
 fn open_ask(mut s: State) {
-    let at = s.shown ?? return
-    let court = s.searches[at].open ?? return
+    let about = subject(s) ?? return
     let agent = s.preferences.active() ?? return open_settings(mut s)
     if s.agents[s.agent(agent)].login is .Unchecked { check_agents(mut s) }
-    if s.ask.search != at || s.ask.court != court { s.ask.draft.set("") }
+    if s.ask.about != about { s.ask.draft.set("") }
     s.ask.on = true
-    s.ask.search = at
-    s.ask.court = court
+    s.ask.about = about
 }
 
 fn is_answering(s: State) -> bool { s.ask_job is .Start { .. } || s.ask_job is .Running { .. } }
@@ -55,14 +70,16 @@ fn is_out_of_reach(s: State, agent: Agent) -> bool {
 
 /// Sends what's typed in the panel. Only one answer is written at a time.
 fn send_question(mut s: State) {
-    let key = open_key(s) ?? return
+    if !s.ask.on { return }
     let agent = s.preferences.active() ?? return
     let question = s.ask.draft.value.trim().clone()
     if question.is_empty() || is_answering(s) || is_out_of_reach(s, agent) { return }
-    let at = s.chat(key.0, key.1) ?? s.chats.len()
-    if at == s.chats.len() { s.chats.push(Chat { court: key.0, number: key.1 }) }
+    let at = s.chat() ?? s.chats.len()
+    if at == s.chats.len() { s.chats.push(s.chat_about(s.ask.about)) }
     s.chats[at].turns.push(Turn { question: move question, agent })
     s.ask.draft.set("")
+    s.asked = s.ask.about
+    s.ask_wait = 0
     s.ask_job = .Start { chat: at }
 }
 
@@ -73,6 +90,7 @@ fn heard(mut s: State, move news: Heard) {
         .Text { more } => s.chats[chat].turns[last].answer.push(more)
         .Done => {
             if s.chats[chat].turns[last].answer.trim().is_empty() { s.chats[chat].turns[last].problem = "No answer" }
+            keep_document(mut s, chat, last)
             s.ask_job = .Idle
         }
         .Failed { why } => {
@@ -82,6 +100,45 @@ fn heard(mut s: State, move news: Heard) {
             s.check_agents = true
         }
     }
+}
+
+/// Has the document in an answer written to its client's folder. The client of a case that isn't
+/// saved yet is added first.
+fn keep_document(mut s: State, chat: u64, turn: u64) {
+    let w = split_answer(s.chats[chat].turns[turn].answer)
+    if w.body.is_empty() { return }
+    let client = s.chats[chat].client
+    if client == 0 {
+        if s.book.spot(s.chats[chat].court, s.chats[chat].number).is_none() { save_asked_case(mut s, chat) }
+        let spot = s.book.spot(s.chats[chat].court, s.chats[chat].number) ?? return
+        client = s.book.clients[spot.client].id
+    }
+    if s.book.at(client).is_none() { return }
+    s.filings.push(.Draft { client, title: w.title.clone(), page: draft_page(w), chat, turn })
+}
+
+/// Saves the case a chat is about, which is in one of the searches.
+fn save_asked_case(mut s: State, chat: u64) {
+    for i in 0..s.searches.len() {
+        if s.searches[i].number != s.chats[chat].number { continue }
+        for m in s.searches[i].found {
+            if s.courts[m.court].key() != s.chats[chat].court { continue }
+            s.book.save_case(SavedCase { court: s.chats[chat].court.clone(), number: s.chats[chat].number.clone(), case: m.case.clone() })
+            touch(mut s)
+            keep_judgment(mut s)
+            return
+        }
+    }
+}
+
+/// Lists a document that was written, and opens it if its answer is still on screen.
+fn drafted(mut s: State, client: u64, name: str, day: str, chat: u64, turn: u64) {
+    s.chats[chat].turns[turn].client = client
+    s.chats[chat].turns[turn].file = name.clone()
+    added(mut s, client, name, day)
+    let asked = subject(s)
+    let here = s.is_asking_client(client) && (asked == .Some(s.ask.about) || asked == .Some(.Client { client }))
+    if here && !s.settings && s.chat() == .Some(chat) { open_file_of(mut s, client, name) }
 }
 
 fn stop_answer(mut s: State) {

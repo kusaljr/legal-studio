@@ -62,7 +62,7 @@ test "a click on a card opens the client, and the page edits them" {
     assert h.state.client == Option.Some(id)
     assert w.rect_of(name_field(id)).is_some()
 
-    let body = ui.key("root").child("page").child("client").child("body").index(id)
+    let body = client_body(id)
     click(mut w, mut h, mut sh, body.child("details").child("stage").child("choices").child("Active"))
     assert h.state.book.clients[0].stage is .Active
     h.state.form.note.set("met today")
@@ -112,10 +112,10 @@ test "an agent is set up in the settings and asked beside the case" {
 
     let facts = page.child("results").child("body").child("about").child("case").index(1).child("facts").child("lane")
     click(mut w, mut h, mut sh, facts.child("actions").child("ask").child("go"))
-    assert w.rect_of(ask_field()).is_some()
+    assert w.rect_of(ask_field(h.state)).is_some()
     h.state.ask.draft.set("when?")
     frame(mut w, h, mut sh)
-    w.input(mut h, .Focus { id: ask_field() })
+    w.input(mut h, .Focus { id: ask_field(h.state) })
     w.input(mut h, .Key { key: .Enter })
     assert h.state.ask_job == AskJob.Start { chat: 0 }
 }
@@ -134,4 +134,67 @@ test "the page without clients adds the first one" {
     send(mut h.state, .Home)
     frame(mut w, h, mut sh)
     assert w.rect_of(board()).is_some()
+}
+
+test "files are filtered, opened and worked on from their page" {
+    for (width, height) in [(1440.0f32, 870.0f32), (1060.0, 560.0)] {
+        let w = ui.Scene.open<Msg>(65536, width, height)
+        let h = Harness { state: with_files() }
+        let sh = ui.FakeShell {}
+        send(mut h.state, .Added { client: 1, name: "Lease.html", day: "2027-01-03" })
+        h.state.chores.clear()
+        frame(mut w, h, mut sh)
+        let work = client_body(1).child("work")
+        click(mut w, mut h, mut sh, work.child("files-head").child("add").child("go"))
+        assert h.state.chores == [Chore.Choose { client: 1 }]
+        click(mut w, mut h, mut sh, work.child("files-filter").child("Drafts"))
+        assert w.rect_of(work.child("files").index(0).child("photo.jpg").child("open")).is_none()
+        click(mut w, mut h, mut sh, work.child("files").index(0).child("Lease.html").child("open"))
+        assert h.state.open_file() == Option.Some((1u64, "Lease.html"))
+
+        let file = ui.key("root").child("page").child("file")
+        let open = file.child("open")
+        let .Some(page) = w.rect_of(open.child("page")) else { assert false; return }
+        assert page == file_rect(width, height, .Draft)
+        h.state.chores.clear()
+        click(mut w, mut h, mut sh, open.child("tools").child("bold").child("go"))
+        click(mut w, mut h, mut sh, open.child("head").child("print").child("go"))
+        assert h.state.chores == [Chore.Format { command: "bold" }, Chore.Print]
+        click(mut w, mut h, mut sh, file.child("side").child("list").child("files").child("photo.jpg").child("open"))
+        let .Some(photo) = w.rect_of(open.child("page")) else { assert false; return }
+        assert photo == file_rect(width, height, .Photo)
+        send(mut h.state, .SwitchAgent { agent: .Codex })
+        click(mut w, mut h, mut sh, file.child("side").child("head").child("ask").child("go"))
+        assert w.rect_of(ask_field(h.state)).is_some()
+        click(mut w, mut h, mut sh, file.child("side").child("head").child("back").child("go"))
+        assert h.state.open_file().is_none()
+        assert w.rect_of(ask_field(h.state)).is_some()
+    }
+}
+
+test "the phone's window opens over a client and closes" {
+    let w = ui.Scene.open<Msg>(65536, 1060.0, 560.0)
+    let h = Harness { state: with_files() }
+    let sh = ui.FakeShell {}
+    frame(mut w, h, mut sh)
+    click(mut w, mut h, mut sh, client_body(1).child("work").child("files-head").child("phone").child("go"))
+    assert h.state.phone.on
+    click(mut w, mut h, mut sh, ui.key("root").child("phone").child("place").child("card").child("close"))
+    assert !h.state.phone.on
+}
+
+test "the lawyer's details are kept with the settings" {
+    let w = ui.Scene.open<Msg>(65536, 1060.0, 900.0)
+    let h = Harness { state: State.new() }
+    let sh = ui.FakeShell {}
+    h.state.preferences.lawyer.phone = "98"
+    send(mut h.state, .OpenSettings)
+    frame(mut w, h, mut sh)
+    assert h.state.lawyer[2].value == "98"
+    let name = ui.key("root").child("page").child("settings").child("body").child("lawyer").child("lane").child("Name").child("field")
+    assert w.rect_of(name).is_some()
+    w.input(mut h, .Focus { id: name })
+    w.input(mut h, .Commit { text: "Asha" })
+    assert h.state.preferences.lawyer.name == "Asha"
+    assert h.state.preferences_changed
 }

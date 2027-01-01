@@ -1,5 +1,5 @@
-/// The window: the search bar on top, and under it the clients, one client, what a search found, or
-/// the settings.
+/// The window: the search bar on top, and under it the clients, one client or their file, what a
+/// search found, or the settings.
 namespace legal_blood
 
 const BAR_W: f32 = 720.0
@@ -30,13 +30,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             } else if s.shown is .Some(at) {
                 results_page(s, at, mut v)
             } else if s.open_client() is .Some(at) {
-                client_page(s, at, mut v)
+                if s.open_file() is .Some(file) { file_page(s, at, file.1, mut v) } else { client_page(s, at, mut v) }
             } else {
                 home_page(s, mut v)
             }
         }
         if s.drag.on { drag_layer(s, mut v) }
         if s.picker { picker_layer(s, mut v) }
+        if s.phone.on { phone_layer(s, mut v) }
     }
 }
 
@@ -66,8 +67,11 @@ pub fn captcha_field() -> ui.Id {
     ui.key("root").child("page").child("results").child("body").child("panel").child("captcha").child("card").child("line").child("answer")
 }
 
-pub fn ask_field() -> ui.Id {
-    ui.key("root").child("page").child("results").child("body").child("ask").child("line").child("question")
+/// Where the field for questions is, which depends on what's open.
+pub fn ask_field(s: State) -> ui.Id {
+    let page = ui.key("root").child("page")
+    let beside = if s.shown.is_some() { page.child("results").child("body") } else if s.open_file().is_some() { page.child("file").child("side") } else { page.child("client").child("under") }
+    beside.child("ask").child("line").child("question")
 }
 
 pub fn filter_field() -> ui.Id { court_list_panel().child("find") }

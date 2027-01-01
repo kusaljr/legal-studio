@@ -40,6 +40,8 @@ pub fn main() -> u8 {
         let asker = Asker.new(folder.path())
         defer asker.close()
         defer PageHost.hide()
+        defer PageHost.phone_stop()
+        let inbox = "${folder.path()}/phone"
         let area = ui.Rect.new(0.0, 0.0, 960.0, 640.0)
         let measured = false
         let greeted = false
@@ -51,7 +53,7 @@ pub fn main() -> u8 {
                 } else {
                     shell.window_with(Win.Probe, "Legal Blood", window_spec(area, false))
                 }
-                if !(s.job is .Idle) || !(s.read_job is .Idle) || s.unsaved > 0 || !(s.ask_job is .Idle) || s.check_agents || !checker.is_done() || s.signing_in.is_some() { shell.every("poll", std.time.millis(80), .Tick) }
+                if s.is_waiting() || !checker.is_done() { shell.every("poll", std.time.millis(80), .Tick) }
             },
             |_id, s, mut v| draw(s, mut v),
             on,
@@ -90,10 +92,17 @@ pub fn main() -> u8 {
                 s.copied = ""
             }
             preferences_work(mut s, store)
-            store_work(mut s, store)
-            place_page(s, r.window_handle(Win.Main), r.window(Win.Main) ?? ui.WindowInfo {})
+            chore_work(mut s, store, r.window_handle(Win.Main), inbox)
+            for msg in move arrival_work(mut s, store, inbox) { let _ = r.send(mut s, Win.Main, move msg, on) }
+            for msg in move store_work(mut s, store) { let _ = r.send(mut s, Win.Main, move msg, on) }
+            let code = s.phone.on && !s.phone.drawn && !s.phone.address.is_empty()
+            if code || s.next_thumb().is_some() {
+                let _ = r.with_window(Win.Main, |mut w| { if code { upload_code(mut s, mut w) } else { thumb_work(mut s, store, mut w) } })
+            }
+            place_page(s, store, r.window_handle(Win.Main), r.window(Win.Main) ?? ui.WindowInfo {})
         }
-        store_work(mut s, store, true)
+        PageHost.save()
+        let _ = store_work(mut s, store, true)
         0
     }
 }

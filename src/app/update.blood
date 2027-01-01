@@ -70,6 +70,28 @@ pub enum Msg {
     StopAnswer
     Heard { news: Heard }
     Copy { text: str }
+    ChooseFiles
+    /// A file was copied into the client's folder.
+    Added { client: u64, name: str, day: str }
+    OpenFile { name: str }
+    /// Opens the document an answer came with.
+    OpenDraft { client: u64, name: str }
+    CloseFile
+    FileTitle { change: ui.FieldChange }
+    RenameFile
+    /// A file has this name on disk now, which is the old one if it couldn't be changed.
+    Renamed { client: u64, from: str, to: str }
+    TrashFile
+    /// A document an agent wrote is on disk.
+    Drafted { client: u64, name: str, day: str, chat: u64, turn: u64 }
+    FindFile { change: ui.FieldChange }
+    /// Lists one kind of file, or all of them.
+    ListFiles { kind: Option<FileKind> }
+    OpenPhone
+    ClosePhone
+    /// Has macOS do something with the open file.
+    Do { chore: Chore }
+    EditLawyer { field: LawyerField, change: ui.FieldChange }
     FocusAsk
 }
 
@@ -372,7 +394,23 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .StopAnswer => stop_answer(mut s)
         .Heard { news } => heard(mut s, move news)
         .Copy { text } => s.copied = move text
-        .FocusAsk => if s.ask.on && !s.settings { cmds.focus(ask_field()) }
+        .ChooseFiles => if s.open_client() is .Some(at) { s.chores.push(.Choose { client: s.book.clients[at].id }) }
+        .Added { client, name, day } => added(mut s, client, name, day)
+        .OpenFile { name } => open_file(mut s, name)
+        .OpenDraft { client, name } => open_file_of(mut s, client, name)
+        .CloseFile => s.file = FilePage {}
+        .FileTitle { change } => { let _ = s.file.title.apply_change(change) }
+        .RenameFile => rename_open_file(mut s)
+        .Renamed { client, from, to } => renamed(mut s, client, from, to)
+        .TrashFile => trash_open_file(mut s)
+        .Drafted { client, name, day, chat, turn } => drafted(mut s, client, name, day, chat, turn)
+        .FindFile { change } => { let _ = s.files.find.apply_change(change) }
+        .ListFiles { kind } => s.files.kind = kind
+        .OpenPhone => open_phone(mut s)
+        .ClosePhone => close_phone(mut s)
+        .Do { chore } => s.chores.push(move chore)
+        .EditLawyer { field, change } => edit_lawyer(mut s, field, move change)
+        .FocusAsk => if s.ask.on && !s.settings { cmds.focus(ask_field(s)) }
         .FocusName => if s.shown.is_none() && s.client is .Some(id) { cmds.focus(name_field(id)) }
     }
 }

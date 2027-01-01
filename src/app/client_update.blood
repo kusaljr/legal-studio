@@ -1,4 +1,4 @@
-/// How clients and saved cases change.
+/// How clients, their saved cases and their files change.
 namespace legal_blood
 
 /// How far the pointer has to go before a press on a card becomes a drag.
@@ -16,6 +16,7 @@ fn open_client_page(mut s: State, id: u64) {
     leave_client(mut s)
     s.client = .Some(id)
     s.form = ClientForm {}
+    s.files = FileFilter {}
     s.form.name.set(s.book.clients[at].name)
     s.form.phone.set(s.book.clients[at].phone)
     s.form.email.set(s.book.clients[at].email)
@@ -29,6 +30,8 @@ fn leave_client(mut s: State) {
         touch(mut s)
     }
     s.client = .None
+    s.file = FilePage {}
+    close_phone(mut s)
 }
 
 fn edit_field(mut s: State, field: Field, move change: ui.FieldChange) {
@@ -72,7 +75,8 @@ fn delete_client(mut s: State) {
     let at = s.open_client() ?? return
     let gone = s.book.clients.remove(at) ?? return
     for saved in gone.cases { drop_file(mut s, saved.judgment) }
-    s.client = .None
+    if !gone.files.is_empty() { s.filings.push(.TrashAll { client: gone.id }) }
+    leave_client(mut s)
     touch(mut s)
 }
 
@@ -123,6 +127,81 @@ fn open_saved(mut s: State, key: str, number: str) {
     s.shown = .Some(at)
     s.choosing = false
     s.problem = ""
+}
+
+/// Opens one of the files of the client on screen.
+fn open_file(mut s: State, name: str) {
+    let at = s.open_client() ?? return
+    for f in s.book.clients[at].files {
+        if f.name != name { continue }
+        s.file = FilePage { name: name.clone() }
+        s.file.title.set(plain_name(name))
+        return
+    }
+}
+
+/// Opens a file from wherever the app is now.
+fn open_file_of(mut s: State, client: u64, name: str) {
+    if s.book.at(client).is_none() { return }
+    s.shown = .None
+    s.choosing = false
+    if s.client != .Some(client) { open_client_page(mut s, client) }
+    open_file(mut s, name)
+}
+
+fn rename_open_file(mut s: State) {
+    let (client, from) = s.open_file() ?? return
+    let to = s.file.title.value.trim().clone()
+    if to.is_empty() || to == plain_name(from) {
+        s.file.title.set(plain_name(from))
+        return
+    }
+    s.filings.push(.Rename { client, from, to })
+}
+
+/// Takes the name a file was given on disk.
+fn renamed(mut s: State, client: u64, from: str, to: str) {
+    let at = s.book.at(client) ?? return
+    for i in 0..s.book.clients[at].files.len() { if s.book.clients[at].files[i].name == from { s.book.clients[at].files[i].name = to.clone() } }
+    for i in 0..s.thumbs.len() { if s.thumbs[i].client == client && s.thumbs[i].name == from { s.thumbs[i].name = to.clone() } }
+    for i in 0..s.chats.len() {
+        for k in 0..s.chats[i].turns.len() {
+            if s.chats[i].turns[k].client == client && s.chats[i].turns[k].file == from { s.chats[i].turns[k].file = to.clone() }
+        }
+    }
+    if s.client == .Some(client) && s.file.name == from {
+        s.file.name = to.clone()
+        s.file.title.set(plain_name(to))
+    }
+    touch(mut s)
+}
+
+fn trash_open_file(mut s: State) {
+    let (client, name) = s.open_file() ?? return
+    let at = s.book.at(client) ?? return
+    s.book.clients[at].files = s.book.clients[at].files.filter { f => f.name != name }
+    s.file = FilePage {}
+    s.filings.push(.Trash { client, file: name })
+    touch(mut s)
+}
+
+/// Lists a file that was just copied into the client's folder.
+fn added(mut s: State, client: u64, name: str, day: str) {
+    s.book.add_file(client, name, day)
+    if s.phone.on && s.phone.client == client { s.phone.received += 1 }
+    touch(mut s)
+}
+
+fn open_phone(mut s: State) {
+    let at = s.open_client() ?? return
+    s.phone = PhonePanel { on: true, client: s.book.clients[at].id, code: s.phone.code }
+    s.chores.push(.StartPhone)
+}
+
+fn close_phone(mut s: State) {
+    if !s.phone.on { return }
+    s.phone.on = false
+    s.chores.push(.StopPhone)
 }
 
 /// Where the card being dragged is now. Columns are as far apart as `COLUMN_GAP` and their padding

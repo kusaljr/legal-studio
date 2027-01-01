@@ -1,4 +1,4 @@
-/// One client: how to reach them, their cases and notes.
+/// One client: how to reach them, their files, cases and notes.
 namespace legal_blood
 
 const DETAILS_W: f32 = 360.0
@@ -6,38 +6,58 @@ const DETAILS_W: f32 = 360.0
 /// The widest text the right column has room for on one line in the smallest window.
 const WORK_LINE_W: f32 = 480.0
 
-pub fn name_field(client: u64) -> ui.Id {
-    ui.key("root").child("page").child("client").child("body").index(client).child("details").child("name").child("field")
-}
+pub fn name_field(client: u64) -> ui.Id { client_body(client).child("details").child("name").child("field") }
 
+fn client_body(client: u64) -> ui.Id { ui.key("root").child("page").child("client").child("under").child("body").index(client) }
+
+/// The details and the work sit side by side, or one under the other when the questions need the room.
 fn client_page(s: State, at: u64, mut v: ui.View<Msg>) {
     let c = s.book.clients[at]
+    let asking = s.is_asking_client(c.id)
+    let side = details_w(v.width())
     v.col("client", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        client_head(s, c, mut v)
-        v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let inset = v.style(ui.Style { pad: ui.Insets { left: EDGE, top: 8.0, right: EDGE, bottom: 40.0 } })
-            v.row_ix(c.id, ui.Box { w: .Fill, gap: 40.0, style: inset }) { mut v =>
-                let back = v.style(ui.Style { bg: .Some(rgb(WASH)), radius: 12.0, pad: ui.Insets.all(18.0) })
-                v.col("details", ui.Box { w: .Fixed { pt: DETAILS_W }, gap: 12.0, style: back }) { mut v => contact(s, c, mut v) }
-                v.col("work", ui.Box { w: .Fill, max_w: BAR_W }) { mut v =>
-                    heading_line(mut v, "cases-head", "Cases", c.cases.len())
-                    for i in 0..c.cases.len() {
-                        v.col_ix(i, ui.Box { w: .Fill }) { mut v => saved_case(s, c.cases[i], mut v) }
-                    }
-                    if c.cases.is_empty() { write(mut v, "no-cases", "No cases", 13.5, ui.FACE_REGULAR, MUTED) }
-                    gap(mut v, "g1", 28.0)
-                    heading_line(mut v, "notes-head", "Notes", c.notes.len())
-                    field(mut v, "note", "New note", s.form.note, .Fill, |move change| .Edit { field: .Note, change: move change })
-                    v.on_key(.Enter, ui.Mods {}, .AddNote)
-                    gap(mut v, "g2", 8.0)
-                    v.col("notes", ui.Box { w: .Fill }) { mut v =>
-                        for i in 0..c.notes.len() {
-                            v.row_ix(i, ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
-                                write_long(mut v, "text", c.notes[i], 14.0, INK, WORK_LINE_W)
-                                icon_button(mut v, "remove", "xmark", "Remove note", .RemoveNote { note: i }, FAINT, 11.0)
-                            }
-                        }
-                    }
+        client_head(s, c, asking, mut v)
+        v.row("under", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.scroll("body", ui.Box { w: if asking { .Fixed { pt: side + EDGE * 2.0 } } else { .Fill }, h: .Fill }) { mut v =>
+                let inset = v.style(ui.Style { pad: ui.Insets { left: EDGE, top: 8.0, right: EDGE, bottom: 40.0 } })
+                if asking {
+                    v.col_ix(c.id, ui.Box { w: .Fill, gap: 24.0, style: inset }) { mut v => client_parts(s, c, side, .Fill, mut v) }
+                } else {
+                    let room = std.num.min(v.width() - EDGE * 2.0 - DETAILS_W - 40.0, BAR_W)
+                    v.row_ix(c.id, ui.Box { w: .Fill, gap: 40.0, style: inset }) { mut v => client_parts(s, c, room, .Fixed { pt: DETAILS_W }, mut v) }
+                }
+            }
+            if asking {
+                let line = v.style(ui.Style { bg: .Some(rgb(LINE)) })
+                v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: line })
+                ask_panel(s, v.width() - side - EDGE * 2.0 - 1.0, mut v)
+            }
+        }
+    }
+}
+
+/// `room` is how wide the work is, and `w` how wide the details are.
+fn client_parts(s: State, c: Client, room: f32, w: ui.Sizing, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(rgb(WASH)), radius: 12.0, pad: ui.Insets.all(18.0) })
+    v.col("details", ui.Box { w, gap: 12.0, style: back }) { mut v => contact(s, c, mut v) }
+    v.col("work", ui.Box { w: .Fill, max_w: BAR_W }) { mut v =>
+        files_part(s, c, room, mut v)
+        gap(mut v, "g1", 30.0)
+        heading_line(mut v, "cases-head", "Cases", c.cases.len())
+        for i in 0..c.cases.len() {
+            v.col_ix(i, ui.Box { w: .Fill }) { mut v => saved_case(s, c.cases[i], mut v) }
+        }
+        if c.cases.is_empty() { write(mut v, "no-cases", "No cases", 13.5, ui.FACE_REGULAR, MUTED) }
+        gap(mut v, "g2", 28.0)
+        heading_line(mut v, "notes-head", "Notes", c.notes.len())
+        field(mut v, "note", "New note", s.form.note, .Fill, |move change| .Edit { field: .Note, change: move change })
+        v.on_key(.Enter, ui.Mods {}, .AddNote)
+        gap(mut v, "g3", 8.0)
+        v.col("notes", ui.Box { w: .Fill }) { mut v =>
+            for i in 0..c.notes.len() {
+                v.row_ix(i, ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
+                    write_long(mut v, "text", c.notes[i], 14.0, INK, std.num.min(room - 60.0, WORK_LINE_W))
+                    icon_button(mut v, "remove", "xmark", "Remove note", .RemoveNote { note: i }, FAINT, 11.0)
                 }
             }
         }
@@ -45,7 +65,7 @@ fn client_page(s: State, at: u64, mut v: ui.View<Msg>) {
 }
 
 /// The row that stays above the rest: the way back, the name, and deleting the client.
-fn client_head(s: State, c: Client, mut v: ui.View<Msg>) {
+fn client_head(s: State, c: Client, asking: bool, mut v: ui.View<Msg>) {
     let inset = v.style(ui.Style { pad: ui.Insets { left: TOP_X, top: 0.0, right: if s.form.deleting { EDGE } else { TOP_X }, bottom: 0.0 } })
     v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: TOP_H + 16.0 }, gap: 10.0, align: .Center, style: inset }) { mut v =>
         back_button("clients", .Home, mut v)
@@ -53,13 +73,22 @@ fn client_head(s: State, c: Client, mut v: ui.View<Msg>) {
         title(mut v, "title", shown_name(c), 26.0)
         v.spacer("push", .Fill, .Fixed { pt: 1.0 })
         if s.form.deleting {
-            write(mut v, "sure", if c.cases.is_empty() { "Delete this client?" } else { "Delete this client and ${plural(c.cases.len(), "case", "cases")}?" }, 13.5, ui.FACE_REGULAR, INK)
+            write(mut v, "sure", delete_question(c), 13.5, ui.FACE_REGULAR, INK)
             outline_button(mut v, "keep", "Cancel", .AskDelete { sure: false })
             symbol_button(mut v, "delete", "trash", "Delete", RED, 120.0, .DeleteClient)
         } else {
+            if !asking { symbol_button(mut v, "ask-ai", "sparkles", "Ask AI", INK, 120.0, .OpenAsk) }
             icon_button(mut v, "ask", "trash", "Delete client", .AskDelete { sure: true }, MUTED)
         }
     }
+}
+
+fn delete_question(c: Client) -> str {
+    let cases = plural(c.cases.len(), "case", "cases")
+    let files = plural(c.files.len(), "file", "files")
+    if c.cases.is_empty() && c.files.is_empty() { return "Delete this client?" }
+    if c.files.is_empty() { return "Delete this client and $cases?" }
+    if c.cases.is_empty() { "Delete this client and $files?" } else { "Delete this client, $cases and $files?" }
 }
 
 fn contact(s: State, c: Client, mut v: ui.View<Msg>) {

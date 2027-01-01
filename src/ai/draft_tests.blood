@@ -1,0 +1,46 @@
+namespace legal_blood
+
+test "an answer is split into what's said and its document" {
+    let w = split_answer("Filed late.\n\n<document title=\"पुनरावेदनपत्र\" paper=\"court\">\n# पुनरावेदनपत्र\n</document>\nCheck it.")
+    assert w.said == "Filed late.\nCheck it."
+    assert w.has_document
+    assert w.title == "पुनरावेदनपत्र"
+    assert w.court
+    assert w.body == "# पुनरावेदनपत्र"
+
+    let plain = split_answer("No document here, 2 < 3.")
+    assert !plain.has_document
+    assert plain.said == "No document here, 2 < 3."
+}
+
+test "a document that's still arriving never shows its tags" {
+    let whole = "Here it is. <document title=\"Lease\" paper=\"plain\">\n# Lease"
+    for n in "Here it is. ".len()..whole.len() {
+        let w = split_answer(whole[0..n].clone())
+        assert w.said.trim() == "Here it is."
+    }
+    let cut = split_answer(whole)
+    assert cut.title == "Lease"
+    assert !cut.court
+    assert cut.body == "# Lease"
+}
+
+test "a document becomes a page with its layout" {
+    let w = Written { said: "", title: "T", court: true, body: "# Title\n## Head\n^ mid\n> right\n~ note\n\n१. first\n(क) inner\nplain (see)\n---\n| a | **b** |\n| c | d |\n|| x || y ||\n|---|---|\nend" }
+    let page = page_body(draft_page(w))
+    for part in [
+        "<h1>Title</h1>", "<h2>Head</h2>", "<p class=\"center\">mid</p>", "<p class=\"right\">right</p>", "<div class=\"note\">note</div>"
+        "<p class=\"one\">१. first</p>", "<p class=\"two\">(क) inner</p>", "<p>plain (see)</p>", "<div class=\"page\">"
+        "<table><tr><td>a</td><td><b>b</b></td></tr><tr><td>c</td><td>d</td></tr></table>", "<table class=\"lines\"><tr><td>x</td><td>y</td></tr></table>", "<p>end</p>"
+    ] { assert page.contains(part) }
+    assert draft_page(w).contains("--left:1.5in;--right:0.5in;--top:3in")
+    assert draft_page(Written { said: "", body: "x" }).contains("--left:1in;--right:1in;--top:1in")
+}
+
+test "what an agent writes can't add anything to the page but text" {
+    let page = draft_page(Written { said: "", title: "</title><script>", body: "<script>x</script> [[<img src=x>]] & __u__ ______ **" })
+    assert !page.contains("<script")
+    assert !page.contains("<img")
+    assert page.contains("<mark>[&lt;img src=x&gt;]</mark> &amp; <u>u</u> ______ **</p>")
+    assert page.contains("default-src 'none'")
+}

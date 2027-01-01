@@ -1,4 +1,5 @@
-/// What the app knows: the chosen courts, the searches and what came back, the clients, and the AI to ask.
+/// What the app knows: the chosen courts, the searches and what came back, the clients and their
+/// files, and the AI to ask.
 namespace legal_blood
 
 @derive(Copy, Eq)
@@ -83,15 +84,64 @@ pub struct Drag {
     pub dy: f32 = 0.0
 }
 
-/// Questions asked about one case. They last until the app closes.
-pub struct Chat { pub court: str, pub number: str, pub turns: Vec<Turn> = [] }
+/// What a question is about: a case a search found, or everything about a client.
+@derive(Copy, Eq)
+pub enum About { Case { search: u64, court: u64 }, Client { client: u64 } }
 
-/// The panel for asking about a case, which takes the judgment's place beside it.
+/// Questions asked about one case, or about one client, whose id is then `client`. They last until
+/// the app closes.
+pub struct Chat { pub client: u64 = 0, pub court: str = "", pub number: str = "", pub turns: Vec<Turn> = [] }
+
+/// The panel for asking. It takes the judgment's place beside a case, and stands beside a client or
+/// one of their files.
 pub struct AskPanel {
     pub on: bool = false
-    pub search: u64 = 0
-    pub court: u64 = 0
+    pub about: About = .Client { client: 0 }
     pub draft: ui.TextField = ui.TextField {}
+}
+
+/// The client's file that's open, if `name` isn't empty.
+pub struct FilePage {
+    pub name: str = ""
+    /// What its name is being changed to.
+    pub title: ui.TextField = ui.TextField {}
+}
+
+/// Which of a client's files are listed.
+pub struct FileFilter {
+    pub find: ui.TextField = ui.TextField {}
+    pub kind: Option<FileKind> = .None
+}
+
+/// Sharing files with another device. The address is empty when this Mac isn't on a network.
+pub struct PhonePanel {
+    pub on: bool = false
+    pub client: u64 = 0
+    pub address: str = ""
+    pub code: ui.ImageId = ui.ImageId.none()
+    /// True once `code` shows `address`.
+    pub drawn: bool = false
+    pub step: PhoneStep = .Waiting
+    pub received: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum PhoneStep { Waiting, Connected, Receiving }
+
+/// A file's picture on the window, or `none` if it couldn't be made.
+pub struct Thumb { pub client: u64, pub name: str, pub image: ui.ImageId = ui.ImageId.none() }
+
+/// Something for macOS to do with the client's files.
+@derive(Eq)
+pub enum Chore {
+    Choose { client: u64 }
+    StartPhone
+    StopPhone
+    Print
+    Reveal
+    OpenOutside
+    /// One of the editor's commands, such as `bold`.
+    Format { command: str }
 }
 
 /// What the main loop should do next about a question.
@@ -124,7 +174,7 @@ pub struct State {
     pub choosing: bool = false
     /// Ticks left until the clients are written to disk, or 0 when they already are.
     pub unsaved: u64 = 0
-    /// Judgments to copy in or delete.
+    /// Files to copy in, rename or delete.
     pub filings: Vec<Filing> = []
     /// What went wrong with the clients' file.
     pub trouble: str = ""
@@ -146,6 +196,19 @@ pub struct State {
     pub chats: Vec<Chat> = []
     pub ask: AskPanel = AskPanel {}
     pub ask_job: AskJob = .Idle
+    /// What the question being answered is about.
+    pub asked: About = .Client { client: 0 }
+    /// The ticks a question has waited for its papers to be read.
+    pub ask_wait: u64 = 0
+    pub file: FilePage = FilePage {}
+    pub files: FileFilter = FileFilter {}
+    pub phone: PhonePanel = PhonePanel {}
+    pub thumbs: Vec<Thumb> = []
+    pub chores: Vec<Chore> = []
+    /// True while files may still arrive that were chosen or sent.
+    pub expecting: bool = false
+    /// What the fields about the lawyer hold, in the order of `LawyerField`.
+    pub lawyer: [ui.TextField; 4] = [ui.TextField {}, ui.TextField {}, ui.TextField {}, ui.TextField {}]
     /// Text for the clipboard.
     pub copied: str = ""
 }
@@ -174,11 +237,36 @@ pub fn State.is_reading(s: State, search: u64, court: u64) -> bool {
 }
 
 /// True while the panel beside this case is the one for questions.
-pub fn State.is_asking(s: State, search: u64, court: u64) -> bool { s.ask.on && s.ask.search == search && s.ask.court == court }
+pub fn State.is_asking(s: State, search: u64, court: u64) -> bool { s.ask.on && s.ask.about == About.Case { search, court } }
 
-/// The questions asked about a case, as an index into `chats`.
-pub fn State.chat(s: State, court: str, number: str) -> Option<u64> {
-    for i in 0..s.chats.len() { if s.chats[i].court == court && s.chats[i].number == number { return .Some(i) } }
+/// True while the panel stands beside this client, for questions about them or one of their cases.
+pub fn State.is_asking_client(s: State, client: u64) -> bool { s.ask.on && s.client_of(s.ask.about) == .Some(client) }
+
+/// The id of the client a question is about.
+pub fn State.client_of(s: State, about: About) -> Option<u64> {
+    match about {
+        .Client { client } => .Some(client)
+        .Case { search, court } => {
+            let spot = s.saved_at(search, court) ?? return .None
+            .Some(s.book.clients[spot.client].id)
+        }
+    }
+}
+
+/// An empty chat with the same subject.
+fn State.chat_about(s: State, about: About) -> Chat {
+    match about {
+        .Client { client } => Chat { client }
+        .Case { search, court } => Chat { court: s.courts[court].key(), number: s.searches[search].number.clone() }
+    }
+}
+
+/// The questions asked so far about the panel's subject, as an index into `chats`.
+pub fn State.chat(s: State) -> Option<u64> {
+    let same = s.chat_about(s.ask.about)
+    for i in 0..s.chats.len() {
+        if s.chats[i].client == same.client && s.chats[i].court == same.court && s.chats[i].number == same.number { return .Some(i) }
+    }
     .None
 }
 
@@ -194,6 +282,16 @@ pub fn State.shows_judgment(s: State) -> bool {
     let court = s.searches[at].open ?? return false
     s.reading.step is .Shown && s.is_reading(at, court)
 }
+
+/// The client and the name of the file that's open on their page.
+pub fn State.open_file(s: State) -> Option<(u64, str)> {
+    if s.settings || s.shown.is_some() || s.file.name.is_empty() { return .None }
+    let at = s.open_client() ?? return .None
+    .Some((s.book.clients[at].id, s.file.name.clone()))
+}
+
+/// True while the document on screen is hidden by something the app draws over it.
+pub fn State.is_covered(s: State) -> bool { s.picker || s.phone.on }
 
 /// The position of the client whose page is open.
 pub fn State.open_client(s: State) -> Option<u64> { s.book.at(s.client ?? return .None) }
@@ -214,4 +312,25 @@ pub fn State.column(s: State, stage: Stage) -> Vec<u64> {
     let out: Vec<u64> = []
     for c in s.book.clients { if c.stage == stage && c.matches(wanted) { out.push(c.id) } }
     out
+}
+
+/// The first file on the open client's page whose picture hasn't been made. Only photos and PDFs have one.
+pub fn State.next_thumb(s: State) -> Option<str> {
+    if s.shown.is_some() || s.settings { return .None }
+    let at = s.open_client() ?? return .None
+    for f in s.book.clients[at].files {
+        if (file_kind(f.name) is .Photo || extension(f.name) == "pdf") && s.thumb(s.book.clients[at].id, f.name).is_none() { return .Some(f.name.clone()) }
+    }
+    .None
+}
+
+pub fn State.thumb(s: State, client: u64, name: str) -> Option<ui.ImageId> {
+    for t in s.thumbs { if t.client == client && t.name == name { return .Some(t.image) } }
+    .None
+}
+
+/// True while there's work the main loop has to look at again soon.
+pub fn State.is_waiting(s: State) -> bool {
+    !(s.job is .Idle) || !(s.read_job is .Idle) || !(s.ask_job is .Idle) || s.unsaved > 0 || s.check_agents || s.signing_in.is_some()
+        || s.expecting || s.phone.on || !s.chores.is_empty() || !s.filings.is_empty() || s.next_thumb().is_some()
 }

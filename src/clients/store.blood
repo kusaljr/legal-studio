@@ -1,7 +1,7 @@
-/// Keeps the clients and their saved judgments on this Mac.
+/// Keeps the clients, their files and their saved judgments on this Mac.
 namespace legal_blood
 
-/// `clients.json` and a folder of judgments, both inside `folder`.
+/// `clients.json`, a folder of judgments and one of the clients' files, all inside `folder`.
 pub struct Store {
     pub folder: str
     /// False when what's on disk couldn't be read, so that it's never written over.
@@ -10,11 +10,17 @@ pub struct Store {
 
 pub struct Loaded { pub book: Book, pub trouble: str }
 
-/// Something to do with a judgment's file.
+/// Something to do with the files on disk.
 @derive(Eq)
 pub enum Filing {
     Keep { court: str, number: str, from: str }
     Drop { file: str }
+    /// Writes a document an agent finished, for the turn of the chat that asked for it.
+    Draft { client: u64, title: str, page: str, chat: u64, turn: u64 }
+    Rename { client: u64, from: str, to: str }
+    Trash { client: u64, file: str }
+    /// Everything of a client who was deleted.
+    TrashAll { client: u64 }
 }
 
 pub fn store_folder() -> str needs { std.sys.Env } {
@@ -103,4 +109,81 @@ pub fn Store.keep_judgment(s: Store, court: str, number: str, from: str) -> str 
 pub fn Store.drop_judgment(s: Store, file: str) needs { std.sys.Fs } {
     if !s.writable || file.is_empty() || file.contains("/") { return }
     std.sys.Fs.remove(s.judgment_path(file)) ?? ()
+}
+
+/// Where a client's files are.
+pub fn Store.client_folder(s: Store, client: u64) -> str { "${s.folder}/files/$client" }
+
+pub fn Store.file_path(s: Store, client: u64, name: str) -> str { "${s.client_folder(client)}/$name" }
+
+/// Where the text read out of the file at `path` is kept.
+pub fn text_path(path: str) -> str { beside(path, "txt") }
+
+/// Where the smaller copy of the picture at `path` is kept.
+pub fn picture_path(path: str) -> str { beside(path, "jpg") }
+
+fn beside(path: str, extension: str) -> str {
+    let at = path.len()
+    while at > 0 && path.byte(at - 1) != '/' { at -= 1 }
+    "${path[0..at]}.text/${path[at..path.len()]}.$extension"
+}
+
+/// The first name like `wanted` that no file of the client has, or `""`.
+fn Store.free_name(s: Store, client: u64, wanted: str) -> str needs { std.sys.Fs } {
+    for n in 1u64..10000 {
+        let name = numbered(wanted, n)
+        if !(std.sys.Fs.exists(s.file_path(client, name)) ?? true) { return name }
+    }
+    ""
+}
+
+/// Copies a file in for a client and returns its name there, or `""` if that didn't work.
+pub fn Store.add_file(s: Store, client: u64, wanted: str, from: str) -> str needs { std.sys.Fs } {
+    if !s.writable { return "" }
+    try {
+        std.sys.Fs.make_dir_all(s.client_folder(client))?
+        let clean = clean_name(wanted)
+        let name = s.free_name(client, if clean.is_empty() { "File" } else { clean })
+        if name.is_empty() { return "" }
+        let _ = std.sys.Fs.copy_file(from, s.file_path(client, name))?
+        name
+    } catch { _ => "" }
+}
+
+/// Writes a document for a client and returns its name, or `""` if that didn't work.
+pub fn Store.add_draft(s: Store, client: u64, title: str, page: str) -> str needs { std.sys.Fs } {
+    if !s.writable { return "" }
+    try {
+        std.sys.Fs.make_dir_all(s.client_folder(client))?
+        let clean = clean_name(title)
+        let name = s.free_name(client, "${if clean.is_empty() { "Document" } else { clean }}.html")
+        if name.is_empty() { return "" }
+        std.sys.Fs.write_atomic(s.file_path(client, name), page)?
+        name
+    } catch { _ => "" }
+}
+
+/// Gives a file another name, with the extension it had, and returns what it's called now.
+pub fn Store.rename_file(s: Store, client: u64, from: str, to: str) -> str needs { std.sys.Fs } {
+    let clean = clean_name(to)
+    let end = extension(from)
+    let wanted = if end.is_empty() { clean.clone() } else { "$clean.$end" }
+    if !s.writable || clean.is_empty() || wanted == from { return from.clone() }
+    // A change of only capital letters would find the file itself in the way.
+    let name = if lowered(wanted) == lowered(from) { wanted } else { s.free_name(client, wanted) }
+    if name.is_empty() { return from.clone() }
+    let was = s.file_path(client, from)
+    let is = s.file_path(client, name)
+    try {
+        std.sys.Fs.rename(was, is)?
+        std.sys.Fs.rename(text_path(was), text_path(is)) ?? ()
+        std.sys.Fs.rename(picture_path(was), picture_path(is)) ?? ()
+        name
+    } catch { _ => from.clone() }
+}
+
+/// Forgets what was read out of a file that's gone.
+pub fn forget_text(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(text_path(path)) ?? ()
+    std.sys.Fs.remove(picture_path(path)) ?? ()
 }

@@ -59,17 +59,51 @@ test "answers are heard from every agent" {
     for agent in agents() { assert hear(agent, "warning: not json").is_none() }
 }
 
-test "the prompt has the case, and the command line has nothing of it" {
-    let q = Question {
-        agent: .Claude, model: "opus", case: a_case("राम", "श्याम"), court: "काठमाडौं जिल्ला अदालत", judgment: "ठहर"
-        turns: [Turn { question: "one?", agent: .Claude, answer: "1" }, Turn { question: "two?", agent: .Claude }]
+fn a_question(agent: Agent) -> Question {
+    Question {
+        agent, model: "opus", today: "2027-01-01", lawyer: Lawyer { name: "Example Lawyer", certificate: "1234" }
+        case: .Some(CaseRecord { court: "काठमाडौं जिल्ला अदालत", case: a_case("राम", "श्याम") })
+        papers: [Paper { name: "फैसला 079-CP-0123", text: "ठहर" }, Paper { name: "id \"card\".jpg", text: "", picture: 1 }]
+        turns: [Turn { question: "one?", agent, answer: "1 <document title=\"T\">secret</document>" }, Turn { question: "two?", agent }]
     }
+}
+
+test "the prompt has the case, and the command line has nothing of it" {
+    let q = a_question(.Claude)
     let text = prompt(q)
-    for part in ["राम", "काठमाडौं", "ठहर", "one?", "You: 1", "two?"] { assert text.contains(part) }
+    for part in ["राम", "काठमाडौं", "ठहर", "one?", "You: 1\n", "document \"T\"", "two?", "Example Lawyer", "1234", "name=\"id 'card'.jpg\" picture=\"1\"", "अनुसूची २१", "2027-01-01"] { assert text.contains(part) }
+    assert !text.contains("secret")
+    assert !text.contains("open-document title")
+    assert !text.contains("isn't available")
     for agent in agents() {
-        let args = ask_args(agent, q.model)
+        let args = ask_args(agent, q.model, ["/tmp/1.jpg"])
         assert args[0] == agent.command()
         assert args[args.len() - 1] == "opus"
+        assert args.contains("--image=/tmp/1.jpg") == (agent is .Codex)
         for arg in args { assert !arg.contains("राम") }
+    }
+}
+
+test "the document on screen goes along, and a case without a judgment says so" {
+    let q = a_question(.Codex)
+    q.papers.clear()
+    q.open = .Some(Paper { name: "Lease", text: "<p>rent</p>" })
+    let text = prompt(q)
+    assert text.contains("<open-document title=\"Lease\">\n<p>rent</p>\n</open-document>")
+    assert text.contains("isn't available")
+}
+
+test "pictures go to Claude inside its one line of input" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("legal-blood-ask-")?
+        defer folder.close_quiet()
+        let path = "${folder.path()}/1.jpg"
+        std.sys.Fs.write_atomic(path, "abc")?
+        let line = request(a_question(.Claude), [path.clone()])?
+        assert line.ends_with("\"data\":\"YWJj\"}}]}}\n")
+        assert line.split("\n").len() == 2
+        let v = read_json(line)
+        assert json_text(v, ["message", "role"]) == "user"
+        assert request(a_question(.Codex), [path])? == prompt(a_question(.Codex))
     }
 }

@@ -1,0 +1,137 @@
+namespace legal_blood
+
+test "names are safe on disk and keep their letters" {
+    assert clean_name("../../etc/passwd") == "-..-etc-passwd"
+    assert clean_name(" नागरिकता\nपत्र: १.jpg ") == "नागरिकता पत्र- १.jpg"
+    assert clean_name("...") == ""
+    let long = ""
+    for _ in 0u64..100 { long.push("क") }
+    let short = clean_name(long)
+    assert short.len() == 180
+    assert short_of("कख", 4) == "क"
+    assert plain_name("a.b.pdf") == "a.b"
+    assert plain_name("noend") == "noend"
+    assert file_kind("X.HEIC") is .Photo
+    assert file_kind("x.html") is .Draft
+    assert file_kind("x.docx") is .Paper
+}
+
+test "files are added, renamed and read from a folder of their own" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("legal-blood-files-")?
+        defer folder.close_quiet()
+        let s = Store { folder: "${folder.path()}/Legal Blood" }
+        let from = "${folder.path()}/in.pdf"
+        std.sys.Fs.write_atomic(from, "one")?
+        assert s.add_file(7, "Deed.pdf", from) == "Deed.pdf"
+        assert s.add_file(7, "Deed.pdf", from) == "Deed 2.pdf"
+        assert s.add_file(8, "a/b.pdf", from) == "a-b.pdf"
+        assert s.add_draft(7, "पुनरावेदनपत्र", "<p>") == "पुनरावेदनपत्र.html"
+        assert s.add_draft(7, "", "<p>") == "Document.html"
+
+        let path = s.file_path(7, "Deed.pdf")
+        std.sys.Fs.make_dir_all("${s.client_folder(7)}/.text")?
+        std.sys.Fs.write_atomic(text_path(path), "words")?
+        assert s.rename_file(7, "Deed.pdf", "Sale/Deed") == "Sale-Deed.pdf"
+        assert std.sys.Fs.read_text(text_path(s.file_path(7, "Sale-Deed.pdf")))? == "words"
+        assert s.rename_file(7, "Deed 2.pdf", "sale-deed") == "sale-deed 2.pdf"
+        assert s.rename_file(7, "Sale-Deed.pdf", "SALE-Deed") == "SALE-Deed.pdf"
+        assert s.rename_file(7, "SALE-Deed.pdf", "  ") == "SALE-Deed.pdf"
+        assert s.rename_file(7, "missing.pdf", "x") == "missing.pdf"
+    }
+}
+
+fn with_files() -> State {
+    let s = State.new()
+    let id = s.book.add("Ram")
+    send(mut s, .OpenClient { client: id })
+    send(mut s, .Added { client: id, name: "photo.jpg", day: "2027-01-01" })
+    send(mut s, .Added { client: id, name: "deed.pdf", day: "2027-01-02" })
+    s
+}
+
+test "a file is opened, renamed and put in the Trash" {
+    let s = with_files()
+    assert s.book.clients[0].files[0].name == "deed.pdf"
+    assert s.next_thumb() == Option.Some("deed.pdf")
+    assert s.open_file().is_none()
+    send(mut s, .OpenFile { name: "missing.pdf" })
+    assert s.open_file().is_none()
+    send(mut s, .OpenFile { name: "deed.pdf" })
+    assert s.open_file() == Option.Some((1u64, "deed.pdf"))
+    assert s.file.title.value == "deed"
+    send(mut s, .RenameFile)
+    assert s.filings.is_empty()
+    s.file.title.set("Sale deed")
+    send(mut s, .RenameFile)
+    assert s.filings == [Filing.Rename { client: 1, from: "deed.pdf", to: "Sale deed" }]
+    send(mut s, .Renamed { client: 1, from: "deed.pdf", to: "Sale deed.pdf" })
+    assert s.open_file() == Option.Some((1u64, "Sale deed.pdf"))
+    s.filings.clear()
+    send(mut s, .TrashFile)
+    assert s.open_file().is_none()
+    assert s.filings == [Filing.Trash { client: 1, file: "Sale deed.pdf" }]
+    assert s.book.clients[0].files.len() == 1
+    s.filings.clear()
+    send(mut s, .DeleteClient)
+    assert s.filings == [Filing.TrashAll { client: 1 }]
+}
+
+test "a client with only a file is kept" {
+    let s = State.new()
+    send(mut s, .NewClient)
+    send(mut s, .Added { client: 1, name: "id.jpg", day: "" })
+    send(mut s, .Home)
+    assert s.book.clients.len() == 1
+}
+
+test "the phone's files are counted until its window closes" {
+    let s = with_files()
+    send(mut s, .OpenPhone)
+    assert s.chores == [Chore.StartPhone]
+    assert s.is_covered()
+    send(mut s, .Added { client: 1, name: "a.jpg", day: "" })
+    assert s.phone.received == 1
+    send(mut s, .Home)
+    assert s.chores == [Chore.StartPhone, Chore.StopPhone]
+    assert !s.is_covered()
+}
+
+test "a document asked for about a case is filed with its client and opened" {
+    let s = with_open_case()
+    send(mut s, .SwitchAgent { agent: .Claude })
+    send(mut s, .OpenAsk)
+    s.ask.draft.set("write the appeal")
+    send(mut s, .SendQuestion)
+    send(mut s, .Heard { news: .Text { more: "Done. <document title=\"Appeal\" paper=\"court\"># A</document>" } })
+    assert s.book.clients.is_empty()
+    send(mut s, .Heard { news: .Done })
+    assert s.book.clients[0].name == "राम"
+    let drafts: u64 = 0
+    for f in s.filings { if f is .Draft { client, title, .. } && client == 1 && title == "Appeal" { drafts += 1 } }
+    assert drafts == 1
+    send(mut s, .Drafted { client: 1, name: "Appeal.html", day: "2027-01-01", chat: 0, turn: 0 })
+    assert s.open_file() == Option.Some((1u64, "Appeal.html"))
+    assert s.is_asking_client(1)
+    assert s.chat() == Option.Some(0u64)
+    send(mut s, .Renamed { client: 1, from: "Appeal.html", to: "B.html" })
+    assert s.chats[0].turns[0].file == "B.html"
+}
+
+test "a document doesn't take over a page the lawyer has moved on to" {
+    let s = with_files()
+    send(mut s, .SwitchAgent { agent: .Claude })
+    send(mut s, .OpenAsk)
+    assert s.is_asking_client(1)
+    s.ask.draft.set("write a lease")
+    send(mut s, .SendQuestion)
+    send(mut s, .Heard { news: .Text { more: "<document title=\"Lease\">a</document>" } })
+    send(mut s, .Heard { news: .Done })
+    send(mut s, .Home)
+    send(mut s, .Drafted { client: 1, name: "Lease.html", day: "", chat: 0, turn: 0 })
+    assert s.open_file().is_none()
+    assert s.client.is_none()
+    assert s.book.clients[0].files[0].name == "Lease.html"
+    send(mut s, .OpenDraft { client: 1, name: "Lease.html" })
+    assert s.open_file().is_some()
+}

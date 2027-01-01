@@ -1,0 +1,83 @@
+/// The files kept for a client: photos, papers and the documents written for them.
+namespace legal_blood
+
+@derive(Copy, Eq)
+pub enum FileKind { Photo, Paper, Draft }
+
+pub fn file_kinds() -> [FileKind; 3] { [.Photo, .Paper, .Draft] }
+
+pub fn FileKind.label(kind: FileKind) -> str {
+    match kind {
+        .Photo => "Photos"
+        .Paper => "Documents"
+        .Draft => "Drafts"
+    }
+}
+
+/// A file in the client's folder. Its name there is also what the app shows.
+@derive(Eq, std.Json)
+pub struct ClientFile {
+    pub name: str
+    /// The day it was added, as `2027-01-31`.
+    @std.Json(omit_empty) pub added: str = ""
+}
+
+pub fn file_kind(name: str) -> FileKind {
+    match extension(name) {
+        "html" => .Draft
+        "jpg" | "jpeg" | "png" | "heic" | "heif" | "gif" | "tif" | "tiff" | "webp" => .Photo
+        _ => .Paper
+    }
+}
+
+/// A file's name without its extension.
+pub fn plain_name(name: str) -> str {
+    let end = extension(name).len()
+    if end == 0 || end + 1 >= name.len() { name.clone() } else { name[0..name.len() - end - 1].clone() }
+}
+
+/// The longest name a file gets, which leaves room under the 255 bytes a disk allows.
+const MOST_NAME: u64 = 180
+
+/// `text` as the name of a file or a folder, without what a path would read as something else.
+pub fn clean_name(text: str) -> str {
+    let out = ""
+    for line in text.replace("\r", "\n").replace("\t", " ").split("\n") {
+        if line.trim().is_empty() { continue }
+        if !out.is_empty() { out.push(" ") }
+        out.push(line.trim().replace("/", "-").replace(":", "-").replace("?", ""))
+    }
+    let from: u64 = 0
+    while from < out.len() && (out.byte(from) == '.' || out.byte(from) == ' ') { from += 1 }
+    let kept = out[from..out.len()].clone()
+    short_of(kept, MOST_NAME).trim().clone()
+}
+
+/// As much of the start of `text` as fits in `most` bytes, without cutting a letter in half.
+pub fn short_of(text: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let end = most
+    // The bytes of a letter after its first all start with 10.
+    while end > 0 && text.byte(end) >= 0x80 && text.byte(end) < 0xC0 { end -= 1 }
+    text[0..end].clone()
+}
+
+/// The `n`th name to try for a file when the ones before it are taken.
+fn numbered(name: str, n: u64) -> str {
+    if n < 2 { return name.clone() }
+    let end = extension(name)
+    if end.is_empty() { "$name $n" } else { "${plain_name(name)} $n.$end" }
+}
+
+/// Lists a file as the client's newest.
+pub fn Book.add_file(mut b: Book, client: u64, name: str, added: str) {
+    let at = b.at(client) ?? return
+    b.clients[at].files.insert(0, ClientFile { name: name.clone(), added: added.clone() }) ?? ()
+    b.clients[at].auto = false
+}
+
+/// True when `wanted`, already lowercase, is in the file's name and it's of the kind asked for.
+pub fn ClientFile.matches(f: ClientFile, wanted: str, kind: Option<FileKind>) -> bool {
+    if kind is .Some(one) && file_kind(f.name) != one { return false }
+    wanted.is_empty() || lowered(f.name).contains(wanted)
+}

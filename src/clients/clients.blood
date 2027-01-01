@@ -36,6 +36,8 @@ pub struct Client {
     pub stage: Stage = .New
     @std.Json(omit_empty) pub notes: Vec<str> = []
     @std.Json(omit_empty) pub cases: Vec<SavedCase> = []
+    /// Newest first.
+    @std.Json(omit_empty) pub files: Vec<ClientFile> = []
 }
 
 /// Everything that's kept on disk.
@@ -137,7 +139,7 @@ pub fn Book.give_case_to_party(mut b: Book, court: str, number: str, name: str) 
 
 /// True for a client with nothing but a name.
 pub fn Client.is_blank(c: Client) -> bool {
-    c.cases.is_empty() && c.notes.is_empty() && c.phone.is_empty() && c.email.is_empty() && c.address.is_empty()
+    c.cases.is_empty() && c.files.is_empty() && c.notes.is_empty() && c.phone.is_empty() && c.email.is_empty() && c.address.is_empty()
 }
 
 /// Puts a client in a column, just above `before` or else at the bottom.

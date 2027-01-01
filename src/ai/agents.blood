@@ -71,6 +71,53 @@ pub struct Preference {
 pub struct Preferences {
     pub agents: Vec<Preference> = []
     pub chosen: Agent = .Claude
+    pub lawyer: Lawyer = Lawyer {}
+}
+
+/// The lawyer using the app, who's named in the papers written for a court.
+@derive(std.Json)
+pub struct Lawyer {
+    @std.Json(omit_empty) pub name: str = ""
+    /// The number of their licence to practise.
+    @std.Json(omit_empty) pub certificate: str = ""
+    @std.Json(omit_empty) pub phone: str = ""
+    @std.Json(omit_empty) pub address: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum LawyerField { Name, Certificate, Phone, Address }
+
+pub fn lawyer_fields() -> [LawyerField; 4] { [.Name, .Certificate, .Phone, .Address] }
+
+pub fn LawyerField.place(f: LawyerField) -> u64 {
+    match f { .Name => 0, .Certificate => 1, .Phone => 2, .Address => 3 }
+}
+
+pub fn LawyerField.label(f: LawyerField) -> str {
+    match f {
+        .Name => "Name"
+        .Certificate => "Certificate no."
+        .Phone => "Phone"
+        .Address => "Address"
+    }
+}
+
+pub fn Lawyer.part(l: Lawyer, f: LawyerField) -> str {
+    match f {
+        .Name => l.name.clone()
+        .Certificate => l.certificate.clone()
+        .Phone => l.phone.clone()
+        .Address => l.address.clone()
+    }
+}
+
+pub fn Lawyer.set_part(mut l: Lawyer, f: LawyerField, value: str) {
+    match f {
+        .Name => l.name = value.clone()
+        .Certificate => l.certificate = value.clone()
+        .Phone => l.phone = value.clone()
+        .Address => l.address = value.clone()
+    }
 }
 
 pub fn Preferences.at(mut p: Preferences, agent: Agent) -> u64 {

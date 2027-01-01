@@ -1,0 +1,189 @@
+/// Turns the document in an agent's answer into a page that can be edited and printed.
+namespace legal_blood
+
+/// An answer, split into what's said and the document that came with it.
+pub struct Written {
+    pub said: str
+    /// True once a document has begun, even if it isn't finished.
+    pub has_document: bool = false
+    pub title: str = ""
+    /// True for a paper for a court, which has its own margins.
+    pub court: bool = false
+    pub body: str = ""
+}
+
+const DOCUMENT: str = "<document"
+
+pub fn split_answer(answer: str) -> Written {
+    let at = answer.find_from(DOCUMENT, 0) ?? return Written { said: without_start(answer) }
+    let said = answer[0..at].trim().clone()
+    let open = answer.find_from(">", at) ?? return Written { said, has_document: true }
+    let tag = answer[at..open]
+    let end = answer.find_from("</document>", open) ?? answer.len()
+    if end + "</document>".len() < answer.len() {
+        let after = answer[end + "</document>".len()..answer.len()].trim()
+        if !after.is_empty() { said = if said.is_empty() { after.clone() } else { "$said\n$after" } }
+    }
+    Written { said, has_document: true, title: attribute(tag, "title"), court: attribute(tag, "paper") == "court", body: answer[open + 1..end].trim().clone() }
+}
+
+/// An answer that's still arriving may stop in the middle of the tag.
+fn without_start(answer: str) -> str {
+    for n in 1..DOCUMENT.len() {
+        let k = DOCUMENT.len() - n
+        if answer.ends_with(DOCUMENT[0..k]) { return answer[0..answer.len() - k].trim().clone() }
+    }
+    answer.clone()
+}
+
+fn attribute(tag: str, name: str) -> str {
+    let start = "$name=\""
+    let at = tag.find_from(start, 0) ?? return ""
+    let end = tag.find_from("\"", at + start.len()) ?? return ""
+    tag[at + start.len()..end].trim().clone()
+}
+
+/// The page for a document. Its paper is A4. A court's paper has the margins rule 6 asks for: one inch
+/// at the top and bottom, one and a half on the left, half on the right, and three above the first page.
+pub fn draft_page(w: Written) -> str {
+    let (left, right, top) = if w.court { ("1.5in", "0.5in", "3in") } else { ("1in", "1in", "1in") }
+    let out = "<!doctype html><html lang=\"ne\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>${escaped(w.title)}</title><style>\n"
+    out.push(":root{--left:$left;--right:$right;--top:$top}\n$DRAFT_STYLE</style></head><body>\n")
+    let lines = w.body.replace("\r", "").split("\n")
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].trim()
+        if line.starts_with("|") {
+            let bordered = line.starts_with("||")
+            out.push(if bordered { "<table class=\"lines\">" } else { "<table>" })
+            while i < lines.len() && lines[i].trim().starts_with("|") && lines[i].trim().starts_with("||") == bordered {
+                if !is_ruler(lines[i]) { row(mut out, lines[i].trim(), bordered) }
+                i += 1
+            }
+            out.push("</table>\n")
+            continue
+        }
+        if !line.is_empty() { paragraph(mut out, line) }
+        i += 1
+    }
+    out.push("</body></html>\n")
+    out
+}
+
+/// True for the line of dashes some tables have under their head.
+fn is_ruler(line: str) -> bool {
+    for i in 0..line.len() { if !(line.byte(i) is '|' | '-' | ':' | ' ') { return false } }
+    line.contains("-")
+}
+
+fn row(mut out: str, line: str, bordered: bool) {
+    let mark = if bordered { "||" } else { "|" }
+    let inside = line[mark.len()..line.len()].clone()
+    if inside.ends_with(mark) { inside = inside[0..inside.len() - mark.len()].clone() }
+    out.push("<tr>")
+    for cell in inside.split(mark) { out.push("<td>${inline(cell.trim())}</td>") }
+    out.push("</tr>")
+}
+
+fn paragraph(mut out: str, line: str) {
+    if line == "---" {
+        out.push("<div class=\"page\"><br></div>\n")
+        return
+    }
+    for (mark, open, close) in [
+        ("## ", "<h2>", "</h2>"), ("# ", "<h1>", "</h1>"), ("^ ", "<p class=\"center\">", "</p>"), ("> ", "<p class=\"right\">", "</p>"), ("~ ", "<div class=\"note\">", "</div>")
+    ] {
+        if line.starts_with(mark) {
+            out.push("$open${inline(line[mark.len()..line.len()].trim())}$close\n")
+            return
+        }
+    }
+    let class = match numbering(line) { 1 => " class=\"one\"", 2 => " class=\"two\"", _ => "" }
+    out.push("<p$class>${inline(line)}</p>\n")
+}
+
+/// 1 for a line that starts like `१२.`, 2 for one like `(क)`, and 0 for any other.
+fn numbering(line: str) -> u64 {
+    let plain = ascii_digits(line)
+    let n = digits_at(plain, 0)
+    if n > 0 && n <= 3 && n < plain.len() && (plain.byte(n) == '.' || plain.byte(n) == ')') { return 1 }
+    if !plain.starts_with("(") { return 0 }
+    let end = plain.find_from(")", 1) ?? return 0
+    if end > 1 && end <= 10 && !plain[1..end].contains(" ") { 2 } else { 0 }
+}
+
+fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+/// Escapes a line's text and turns its marks into bold, underlined and missing parts.
+fn inline(text: str) -> str {
+    let out = between(escaped(text), "[[", "]]", "<mark>[", "]</mark>")
+    out = between(out, "**", "**", "<b>", "</b>")
+    between(out, "__", "__", "<u>", "</u>")
+}
+
+/// Puts `left` and `right` around what's between each pair of `open` and `close`, in their place. One
+/// without its partner stays as it is, as does a longer run such as the blank in `_____`.
+fn between(text: str, open: str, close: str, left: str, right: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let start = text.find_from(open, at) ?? break
+        let from = start + open.len()
+        let end = text.find_from(close, from) ?? break
+        if end == from || text.byte(from) == open.byte(0) {
+            // The whole run goes by at once.
+            while from < text.len() && text.byte(from) == open.byte(0) { from += 1 }
+            out.push(text[at..from])
+            at = from
+            continue
+        }
+        out.push("${text[at..start]}$left${text[from..end]}$right")
+        at = end + close.len()
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+/// What an agent needs to see of a page to change it: its text and marks, without the head and styles.
+pub fn page_body(page: str) -> str {
+    let open = page.find_from("<body", 0) ?? return page.clone()
+    let from = page.find_from(">", open) ?? return page.clone()
+    let end = page.find_from("</body>", from) ?? page.len()
+    page[from + 1..end].trim().clone()
+}
+
+/// Printing leaves an inch at the top and bottom of every page and a quarter of one at the sides, so
+/// the page itself adds the rest. WebKit prints a CSS inch as 76.8 points, not 72, which the zoom undoes.
+const DRAFT_STYLE: str = """
+*{box-sizing:border-box}
+body{margin:0;font:12pt/1.15 "Devanagari MT","Kohinoor Devanagari","Times New Roman",serif;color:#000;background:#fff;overflow-wrap:break-word;outline:none}
+p{margin:0 0 7pt;text-align:justify;min-height:1em}
+h1{font-size:16pt;line-height:1.3;text-align:center;margin:0 0 10pt;padding-top:8pt}
+h2{font-size:12.5pt;line-height:1.3;margin:0 0 5pt;padding-top:10pt}
+.center{text-align:center}
+.right{text-align:right}
+.one{padding-left:22pt;text-indent:-22pt}
+.two{padding-left:46pt;text-indent:-22pt}
+table{border-collapse:collapse;width:100%;margin:5pt 0 10pt}
+td{vertical-align:top;padding:2pt 8pt 2pt 0}
+.lines td{border:1px solid #000;padding:4pt 6pt}
+mark{background:linear-gradient(#ffe9a8 74%,transparent 74%);color:inherit}
+mark.filled{background:none}
+.note{position:absolute;width:1.1in;font-size:8.5pt;line-height:1.25}
+@media screen{
+html{background:#ececf1}
+body{position:relative;width:210mm;min-height:297mm;margin:24px auto 60px;padding:var(--top) var(--right) 1in var(--left);box-shadow:0 1px 6px rgba(0,0,0,.18)}
+.note{left:.2in;top:var(--top)}
+.page{height:34px;margin:26px calc(0px - var(--right)) 26px calc(0px - var(--left));background:#ececf1}
+}
+@media print{
+html{zoom:.9375}
+body{position:relative;padding:calc(var(--top) - 1in) calc(var(--right) - .25in) 0 calc(var(--left) - .25in)}
+mark{background:none}
+.note{left:0;top:calc(var(--top) - 1in)}
+.page{break-after:page;height:0;overflow:hidden}
+h1,h2{break-inside:avoid}
+h1::after,h2::after{content:"";display:block;height:48pt;margin-bottom:-48pt}
+tr,.note{break-inside:avoid}
+}
+"""

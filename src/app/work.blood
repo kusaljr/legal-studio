@@ -1,5 +1,5 @@
-/// The work outside the window that `on` asks for: the network, the clients on disk, and the
-/// agents.
+/// The work outside the window that `on` asks for: the network, the clients and their files on disk,
+/// and the agents.
 namespace legal_blood
 
 /// Carries out the work `on` asked for. Returns the messages to send back.
@@ -63,8 +63,10 @@ fn set_judgment(mut s: State, court: str, number: str, file: str) {
     touch(mut s)
 }
 
-/// Copies and deletes judgments, then writes the clients once they've been left alone for a moment.
-fn store_work(mut s: State, store: Store, now: bool = false) needs { std.sys.Fs } {
+/// Does what's asked of the files, then writes the clients once they've been left alone for a
+/// moment. Returns the messages to send back.
+fn store_work(mut s: State, store: Store, now: bool = false) -> Vec<Msg> needs { std.sys.Fs, PageHost } {
+    let out: Vec<Msg> = []
     while !s.filings.is_empty() {
         let filing = s.filings.remove(0) ?? break
         match filing {
@@ -73,9 +75,28 @@ fn store_work(mut s: State, store: Store, now: bool = false) needs { std.sys.Fs 
                 let file = store.keep_judgment(court, number, from)
                 if file.is_empty() { s.trouble = "Couldn't save the फैसला" } else { set_judgment(mut s, court, number, file) }
             }
+            .Draft { client, title, page, chat, turn } => {
+                let name = store.add_draft(client, title, page)
+                if name.is_empty() {
+                    s.trouble = "Couldn't save the document"
+                } else {
+                    out.push(.Drafted { client, name, day: today(), chat, turn })
+                }
+            }
+            .Rename { client, from, to } => {
+                // What was typed last belongs in the file before it moves.
+                PageHost.save()
+                PageHost.hide()
+                out.push(.Renamed { client, to: store.rename_file(client, from, to), from })
+            }
+            .Trash { client, file } => {
+                let path = store.file_path(client, file)
+                if store.writable && PageHost.trash(path) == 1 { forget_text(path) }
+            }
+            .TrashAll { client } => if store.writable { let _ = PageHost.trash(store.client_folder(client)) }
         }
     }
-    if s.unsaved == 0 || s.unsaved > 1 && !now { return }
+    if s.unsaved == 0 || s.unsaved > 1 && !now { return out }
     s.unsaved = 0
     let failed = "Couldn't save the clients"
     if store.write(s.book) {
@@ -83,7 +104,69 @@ fn store_work(mut s: State, store: Store, now: bool = false) needs { std.sys.Fs 
     } else if s.trouble.is_empty() {
         s.trouble = failed
     }
+    out
 }
+
+fn today() -> str needs { PageHost } { written(16, |mut out| PageHost.today(mut out)) }
+
+/// Room for a file's client, name and path.
+const MOST_ARRIVAL: u64 = 8192
+
+/// Collects the files that were chosen, sent from a phone or came by AirDrop, and copies each to its
+/// client. `folder` is where a phone's files land.
+fn arrival_work(mut s: State, store: Store, folder: str) -> Vec<Msg> needs { std.sys.Fs, PageHost } {
+    let out: Vec<Msg> = []
+    loop {
+        let found = written(MOST_ARRIVAL, |mut room| PageHost.next_file(mut room))
+        if found.is_empty() { break }
+        let parts = found.split("\n")
+        if parts.len() != 3 { continue }
+        let client = parts[0].parse_u64() ?? 0
+        let name = if s.book.at(client).is_some() { store.add_file(client, parts[1], parts[2]) } else { "" }
+        if parts[2].starts_with("$folder/") { std.sys.Fs.remove(parts[2]) ?? () }
+        if name.is_empty() {
+            s.trouble = "Couldn't add ${parts[1]}"
+            continue
+        }
+        let _ = is_read(store.file_path(client, name))
+        out.push(.Added { client, name, day: today() })
+    }
+    s.expecting = PageHost.expecting() == 1
+    if s.phone.on { s.phone.step = match PageHost.phone_state() { 0 => .Waiting, 1 => .Connected, _ => .Receiving } }
+    out
+}
+
+/// Has macOS do what was asked for. `host` is the window, and `folder` is where a phone's files land.
+fn chore_work(mut s: State, store: Store, host: u64, folder: str) needs { std.sys.Fs, PageHost } {
+    while !s.chores.is_empty() {
+        let chore = s.chores.remove(0) ?? break
+        let path = match s.open_file() { .Some(file) => store.file_path(file.0, file.1), .None => "" }
+        match chore {
+            .Choose { client } => PageHost.choose(host, client)
+            .StartPhone => {
+                std.sys.Fs.make_dir_all(folder) ?? ()
+                let client = s.phone.client
+                let who = match s.book.at(client) { .Some(at) => shown_name(s.book.clients[at]), .None => "" }
+                s.phone.address = written(256, |mut out| PageHost.phone_start(folder, store.client_folder(client), who, client, mut out))
+                PageHost.airdrop_watch(1, client)
+            }
+            .StopPhone => {
+                PageHost.phone_stop()
+                PageHost.airdrop_watch(0, 0)
+            }
+            .Print => if !path.is_empty() { PageHost.print(host, path) }
+            .Reveal => if !path.is_empty() { PageHost.reveal(path) }
+            .OpenOutside => if !path.is_empty() {
+                PageHost.save()
+                PageHost.open(path)
+            }
+            .Format { command } => PageHost.format(command)
+        }
+    }
+}
+
+/// True once the text in a file can be read at its `text_path`. Starts on that if need be.
+fn is_read(path: str) -> bool needs { PageHost } { PageHost.read_file(path, text_path(path), picture_path(path)) != 0 }
 
 /// Writes the settings when they've changed.
 fn preferences_work(mut s: State, store: Store) needs { std.sys.Fs } {
@@ -138,6 +221,41 @@ fn judgment_file(s: State, store: Store, search: u64, court: u64) -> str {
     if s.reading.step is .Shown && s.reading.search == search && s.reading.court == court { s.reading.source.clone() } else { "" }
 }
 
+/// A file to read for a question, and the name to give it there.
+struct Source { name: str, path: str, most: u64 }
+
+/// The most text taken from a client's file, and from everything together.
+const MOST_PAPER: u64 = 60000
+const MOST_PAPERS: u64 = 500000
+
+/// The most pictures sent with a question.
+const MOST_PICTURES: u64 = 8
+
+/// Everything there is to read about what was asked: the judgments, then the client's files, newest first.
+fn sources(s: State, store: Store, client: Option<u64>, open: Option<(u64, str)>) -> Vec<Source> {
+    let out: Vec<Source> = []
+    if s.asked is .Case { search, court } {
+        let file = judgment_file(s, store, search, court)
+        if !file.is_empty() { out.push(Source { name: "फैसला ${s.searches[search].number}", path: file, most: MOST_TEXT }) }
+    }
+    let at = s.book.at(client ?? return out) ?? return out
+    let c = s.book.clients[at]
+    if s.asked is .Client { .. } {
+        for one in c.cases { if !one.judgment.is_empty() { out.push(Source { name: "फैसला ${one.number}", path: store.judgment_path(one.judgment), most: MOST_TEXT }) } }
+    }
+    for f in c.files {
+        if open is .Some(shown) && shown.0 == c.id && shown.1 == f.name { continue }
+        out.push(Source { name: f.name.clone(), path: store.file_path(c.id, f.name), most: MOST_PAPER })
+    }
+    out
+}
+
+/// How many ticks a question waits for its papers: about 3 minutes, enough for a long scan.
+const MOST_WAIT: u64 = 2200
+
+/// How many it waits for the text in a photo: about 5 seconds. macOS can take minutes the first time.
+const PHOTO_WAIT: u64 = 60
+
 /// Carries a question to its agent and the answer back.
 fn ask_work(mut s: State, mut asker: Asker, checker: Checker, store: Store) -> Vec<Heard> needs { std.sys.Process, std.sys.Fs, PageHost } {
     match s.ask_job {
@@ -147,23 +265,56 @@ fn ask_work(mut s: State, mut asker: Asker, checker: Checker, store: Store) -> V
             s.ask_job = .Idle
             []
         }
-        .Running { .. } => asker.poll(checker.path)
+        .Running { .. } => asker.poll()
         // The agents can only be found once the PATH is known.
         .Start { .. } if checker.path.is_empty() => []
         .Start { chat } => {
-            s.ask_job = .Running { chat }
-            let at = s.ask.search
-            let case = match open_match(s, at) { .Some(k) => s.searches[at].found[k].case.clone(), .None => return [.Failed { why: "" }] }
-            let turns = s.chats[chat].turns.clone()
-            let agent = turns[turns.len() - 1].agent
-            let q = Question { agent, model: s.preferences.model(agent), case: move case, court: s.courts[s.ask.court].name.clone(), turns: move turns }
-            let file = judgment_file(s, store, at, s.ask.court)
-            match extension(file) {
-                "pdf" => q.judgment = pdf_text(file)
-                "doc" | "docx" | "rtf" | "odt" | "txt" | "html" => q.file = move file
-                _ => {}
+            let client = s.client_of(s.asked)
+            // The document on screen goes along whole, so that it can be changed.
+            let open: Option<(u64, str)> = match s.open_file() { .Some(file) if client == .Some(file.0) && file_kind(file.1) is .Draft => .Some(file), _ => .None }
+            let papers = sources(s, store, client, open)
+            let agent = s.chats[chat].turns[s.chats[chat].turns.len() - 1].agent
+            let ready = true
+            for one in papers {
+                if is_read(one.path) { continue }
+                // An agent that sees the photo itself can do without the text in it.
+                let enough = file_kind(one.path) is .Photo && agent.sees_pictures() && s.ask_wait > PHOTO_WAIT && (std.sys.Fs.exists(picture_path(one.path)) ?? false)
+                if !enough { ready = false }
             }
-            if asker.ask(checker.path, move q) { [] } else { [.Failed { why: "" }] }
+            s.ask_wait += 1
+            if !ready && s.ask_wait < MOST_WAIT { return [] }
+            s.ask_job = .Running { chat }
+            let turns = s.chats[chat].turns.clone()
+            let q = Question { agent, model: s.preferences.model(agent), today: today(), lawyer: s.preferences.lawyer.clone(), turns: move turns }
+            if s.asked is .Case { search, court } {
+                let k = open_match(s, search) ?? return [.Failed { why: "" }]
+                q.case = .Some(CaseRecord { court: s.courts[court].name.clone(), case: s.searches[search].found[k].case.clone() })
+            }
+            if client is .Some(id) && s.book.at(id) is .Some(at) { q.client = .Some(client_record(s, s.book.clients[at])) }
+            let left = MOST_PAPERS
+            for one in papers {
+                let text = std.sys.Fs.read_text(text_path(one.path)) ?? ""
+                let part = short_of(text.trim(), std.num.min(one.most, left))
+                left -= part.len()
+                let picture = picture_path(one.path)
+                let seen = q.pictures.len() < MOST_PICTURES && agent.sees_pictures() && one.most == MOST_PAPER && (std.sys.Fs.exists(picture) ?? false)
+                if seen { q.pictures.push(move picture) }
+                q.papers.push(Paper { name: one.name.clone(), text: part, picture: if seen { q.pictures.len() } else { 0 } })
+            }
+            if open is .Some(file) {
+                PageHost.save()
+                q.open = .Some(Paper { name: plain_name(file.1), text: page_body(std.sys.Fs.read_text(store.file_path(file.0, file.1)) ?? "") })
+            }
+            if asker.ask(checker.path, q) { [] } else { [.Failed { why: "" }] }
         }
     }
+}
+
+fn client_record(s: State, c: Client) -> ClientRecord {
+    let out = ClientRecord { name: c.name.clone(), phone: c.phone.clone(), email: c.email.clone(), address: c.address.clone(), notes: c.notes.clone() }
+    for one in c.cases {
+        let court = match s.court_by_key(one.court) { .Some(i) => s.courts[i].name.clone(), .None => "" }
+        out.cases.push(CaseRecord { court, case: one.case.clone() })
+    }
+    out
 }

@@ -1,0 +1,107 @@
+/// One of a client's files, with the others or the questions beside it. Drafts are edited here.
+namespace legal_blood
+
+/// The strip with the editor's buttons.
+const TOOLS_H: f32 = 44.0
+
+/// The symbol, name and command of each button over a draft.
+fn tools() -> [(str, str, str); 9] {
+    [
+        ("arrow.uturn.backward", "Undo", "undo"), ("arrow.uturn.forward", "Redo", "redo")
+        ("bold", "Bold", "bold"), ("italic", "Italic", "italic"), ("underline", "Underline", "underline")
+        ("text.alignleft", "Align left", "justifyLeft"), ("text.aligncenter", "Center", "justifyCenter")
+        ("text.alignright", "Align right", "justifyRight"), ("text.justify", "Justify", "justifyFull")
+    ]
+}
+
+/// Where the open file goes in a window of this size, in points from its top left.
+pub fn file_rect(window_w: f32, window_h: f32, kind: FileKind) -> ui.Rect {
+    let r = judgment_rect(window_w, window_h)
+    let down = if kind is .Draft { TOOLS_H } else { 0.0 }
+    ui.Rect.new(r.x, r.y + down, r.w, std.num.max(r.h - down, 0.0))
+}
+
+fn file_page(s: State, at: u64, name: str, mut v: ui.View<Msg>) {
+    let c = s.book.clients[at]
+    let w = details_w(v.width()) + EDGE * 2.0
+    v.row("file", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("side", ui.Box { w: .Fixed { pt: w }, h: .Fill }) { mut v =>
+            let asking = s.is_asking_client(c.id)
+            let inset = v.style(ui.Style { pad: ui.Insets { left: TOP_X, top: 0.0, right: 16.0, bottom: 0.0 } })
+            v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: TOP_H }, gap: 10.0, align: .Center, style: inset }) { mut v =>
+                back_button("client", .CloseFile, mut v)
+                v.col("name", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 } }) { mut v =>
+                    let st = v.style(ui.Style { font: ui.Font.sized(19.0, NEPALI_FACE + ui.FACE_SEMIBOLD), color: .Some(rgb(INK)) })
+                    v.text_box("text", shown_name(c), .Fill, .Fill, st)
+                }
+                if !asking { symbol_button(mut v, "ask", "sparkles", "Ask AI", INK, 120.0, .OpenAsk) }
+            }
+            if asking { ask_panel(s, w, mut v) } else { other_files(s, c, name, mut v) }
+        }
+        let rule_st = v.style(ui.Style { bg: .Some(rgb(LINE)) })
+        v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: rule_st })
+        v.col("open", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            file_head(s, name, mut v)
+            rule(mut v, "rule")
+            if file_kind(name) is .Draft { draft_tools(mut v) }
+            v.surface("page", PAGE_SLOT, .Fill, .Fill)
+        }
+    }
+}
+
+fn file_head(s: State, name: str, mut v: ui.View<Msg>) {
+    let inset = v.style(ui.Style { pad: ui.Insets { left: 16.0, top: 0.0, right: 12.0, bottom: 0.0 } })
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: TOP_H - 1.0 }, gap: 4.0, align: .Center, style: inset }) { mut v =>
+        field(mut v, "title", "Name", s.file.title, .Fill, |move change| .FileTitle { change: move change })
+        v.on_key(.Enter, ui.Mods {}, .RenameFile)
+        v.spacer("space", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
+        if s.file.title.value.trim() != plain_name(name) { outline_button(mut v, "rename", "Rename", .RenameFile) }
+        if can_print(name) { symbol_button(mut v, "print", "printer", "Print", 0xFFFFFF, 120.0, .Do { chore: .Print }, true) }
+        icon_button(mut v, "outside", "arrow.up.forward.app", "Open in another app", .Do { chore: .OpenOutside }, MUTED)
+        icon_button(mut v, "reveal", "folder", "Show in Finder", .Do { chore: .Reveal }, MUTED)
+        icon_button(mut v, "trash", "trash", "Move to Trash", .TrashFile, MUTED)
+    }
+}
+
+/// Other kinds are printed from the app they're made with.
+fn can_print(name: str) -> bool { file_kind(name) is .Draft || file_kind(name) is .Photo || extension(name) == "pdf" }
+
+fn draft_tools(mut v: ui.View<Msg>) {
+    let inset = v.style(ui.Style { bg: .Some(rgb(SIDE)), pad: ui.Insets.xy(12.0, 0.0) })
+    v.row("tools", ui.Box { w: .Fill, h: .Fixed { pt: TOOLS_H - 1.0 }, gap: 2.0, align: .Center, style: inset }) { mut v =>
+        let all = tools()
+        for i in 0..all.len() {
+            if i == 2 || i == 5 { v.spacer("space-$i", .Fixed { pt: 14.0 }, .Fixed { pt: 1.0 }) }
+            icon_button(mut v, all[i].2, all[i].0, all[i].1, .Do { chore: .Format { command: all[i].2.clone() } }, INK, 14.0)
+        }
+    }
+    rule(mut v, "tools-rule")
+}
+
+const FILE_ROW_H: f32 = 60.0
+
+/// The client's files as a list, with the open one marked.
+fn other_files(s: State, c: Client, name: str, mut v: ui.View<Msg>) {
+    v.scroll("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let inset = v.style(ui.Style { pad: ui.Insets { left: TOP_X, top: 4.0, right: 16.0, bottom: 30.0 } })
+        v.col("files", ui.Box { w: .Fill, gap: 2.0, style: inset }) { mut v =>
+            for f in c.files {
+                let here = f.name == name
+                v.stack(f.name, ui.Box { w: .Fill, h: .Fixed { pt: FILE_ROW_H } }) { mut v =>
+                    let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(if here { rgb(HOVER) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if here { HOVER } else { WASH })), radius: 10.0 })
+                    v.button_box("open", f.name, .Fill, .Fill, hit, .OpenFile { name: f.name.clone() })
+                    v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    let space = v.style(ui.Style { pad: ui.Insets.xy(9.0, 0.0) })
+                    v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, style: space }) { mut v =>
+                        v.decorative()
+                        file_picture(s, c.id, f.name, 58.0, 40.0, mut v)
+                        v.col("about", ui.Box { w: .Fill }) { mut v =>
+                            one_line(mut v, "name", plain_name(f.name), 14.0, ui.FACE_MEDIUM, INK, 22.0)
+                            one_line(mut v, "added", f.added, 12.0, ui.FACE_REGULAR, FAINT, 17.0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
