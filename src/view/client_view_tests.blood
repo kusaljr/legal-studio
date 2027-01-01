@@ -60,16 +60,47 @@ test "a click on a card opens the client, and the page edits them" {
     frame(mut w, h, mut sh)
     click(mut w, mut h, mut sh, card_id(.New, id))
     assert h.state.client == Option.Some(id)
-    assert w.rect_of(name_field(id)).is_some()
+    assert w.rect_of(name_field()).is_none()
 
-    let body = client_body(id)
-    click(mut w, mut h, mut sh, body.child("details").child("stage").child("choices").child("Active"))
+    let head = ui.key("root").child("page").child("client").child("head")
+    click(mut w, mut h, mut sh, head.child("edit").child("go"))
+    assert w.rect_of(name_field()).is_some()
+    click(mut w, mut h, mut sh, details_card().child("end").child("ask").child("go"))
+    assert h.state.form.deleting
+    click(mut w, mut h, mut sh, details_card().child("end").child("keep"))
+    assert !h.state.form.deleting
+    w.input(mut h, .Key { key: .Escape })
+    frame(mut w, h, mut sh)
+    assert w.rect_of(name_field()).is_none()
+    assert h.state.client == Option.Some(id)
+
+    click(mut w, mut h, mut sh, client_tab_id(.Notes))
+    click(mut w, mut h, mut sh, head.child("stage").child("Active"))
     assert h.state.book.clients[0].stage is .Active
     h.state.form.note.set("met today")
     frame(mut w, h, mut sh)
-    w.input(mut h, .Focus { id: body.child("work").child("note") })
+    w.input(mut h, .Focus { id: note_field() })
     w.input(mut h, .Key { key: .Enter })
     assert h.state.book.clients[0].notes == ["met today"]
+    frame(mut w, h, mut sh)
+    click(mut w, mut h, mut sh, slip_id(id, 0, 0).child("slip").child("end").child("change").child("go"))
+    assert h.state.form.changed.value == "met today"
+    h.state.form.changed.set("met on Sunday")
+    frame(mut w, h, mut sh)
+    w.input(mut h, .Focus { id: note_field() })
+    w.input(mut h, .Key { key: .Escape })
+    assert h.state.form.changing.is_none() && h.state.client.is_some()
+    assert h.state.book.clients[0].notes == ["met today"]
+    send(mut h.state, .ChangeNote { note: 0 })
+    h.state.form.changed.set("met on Sunday")
+    frame(mut w, h, mut sh)
+    click(mut w, mut h, mut sh, note_line().child("box").child("colors").child("Blue").child("go"))
+    click(mut w, mut h, mut sh, note_line().child("box").child("done"))
+    assert h.state.book.clients[0].notes == ["met on Sunday"]
+    assert h.state.book.clients[0].note_mark(0).color is .Blue
+    frame(mut w, h, mut sh)
+    click(mut w, mut h, mut sh, slip_id(id, 0, 0).child("slip").child("end").child("remove").child("go"))
+    assert h.state.book.clients[0].notes.is_empty()
 }
 
 test "the case page saves the case and changes whose it is" {
@@ -115,6 +146,9 @@ test "an agent is set up in the settings and asked beside the case" {
     click(mut w, mut h, mut sh, chat_button_id())
     assert w.rect_of(ask_field()).is_some()
     chat_is_in_place(w, h.state, 1060.0, 560.0)
+    let pick = chat_card().child("empty").index(0).child("pick").child("go")
+    click(mut w, mut h, mut sh, pick)
+    assert h.state.ask.draft.value == suggestions(h.state)[0]
     h.state.ask.draft.set("when?")
     frame(mut w, h, mut sh)
     w.input(mut h, .Focus { id: ask_field() })
@@ -122,11 +156,15 @@ test "an agent is set up in the settings and asked beside the case" {
     assert h.state.ask_job == AskJob.Start { chat: 0 }
     frame(mut w, h, mut sh)
     chat_is_in_place(w, h.state, 1060.0, 560.0)
-    click(mut w, mut h, mut sh, chat_card().child("line").child("send").child("go"))
+    click(mut w, mut h, mut sh, chat_card().child("line").child("box").child("bar").child("send").child("go"))
     assert h.state.ask_job is .Stop
     w.input(mut h, .Key { key: .Escape })
     assert !h.state.ask.on && h.state.shown.is_some()
 }
+
+fn client_tabs_id() -> ui.Id { ui.key("root").child("page").child("client").child("tabs") }
+
+fn client_tab_id(part: ClientPart) -> ui.Id { client_tabs_id().child(part.label()).child("go") }
 
 fn chat_button_id() -> ui.Id { ui.key("root").child("chat").child("row").child("button").child("go") }
 
@@ -145,6 +183,7 @@ test "the page without clients adds the first one" {
     click(mut w, mut h, mut sh, ui.key("root").child("page").child("home").child("none").child("card").child("new"))
     assert h.state.book.clients.len() == 1
     assert h.state.client.is_some()
+    assert w.rect_of(name_field()).is_some()
     h.state.book.clients[0].name = "Ram"
     h.state.form.name.set("Ram")
     send(mut h.state, .Home)
@@ -158,13 +197,18 @@ test "files are filtered, opened and worked on from their page" {
         let h = Harness { state: with_files() }
         let sh = ui.FakeShell {}
         send(mut h.state, .Added { client: 1, name: "Lease.html", day: "2027-01-03" })
+        frame(mut w, h, mut sh)
+        assert w.rect_of(client_body(1, .Files).child("files-filter")).is_none()
+        for i in 0..MANY_FILES { send(mut h.state, .Added { client: 1, name: "scan $i.pdf", day: "2027-01-02" }) }
         h.state.chores.clear()
         frame(mut w, h, mut sh)
-        let work = client_body(1).child("work")
-        click(mut w, mut h, mut sh, work.child("files-head").child("add").child("go"))
+        let work = client_body(1, .Files)
+        click(mut w, mut h, mut sh, client_tabs_id().child("add").child("files").child("go"))
         assert h.state.chores == [Chore.Choose { client: 1 }]
         click(mut w, mut h, mut sh, work.child("files-filter").child("Drafts"))
         assert w.rect_of(work.child("files").index(0).child("photo.jpg").child("open")).is_none()
+        h.state.book.clients[0].files = h.state.book.clients[0].files.filter { f => !f.name.starts_with("scan") }
+        frame(mut w, h, mut sh)
         click(mut w, mut h, mut sh, work.child("files").index(0).child("Lease.html").child("open"))
         assert h.state.open_file() == Option.Some((1u64, "Lease.html"))
 
@@ -193,7 +237,7 @@ test "the phone's window opens over a client and closes" {
     let h = Harness { state: with_files() }
     let sh = ui.FakeShell {}
     frame(mut w, h, mut sh)
-    click(mut w, mut h, mut sh, client_body(1).child("work").child("files-head").child("phone").child("go"))
+    click(mut w, mut h, mut sh, client_tabs_id().child("add").child("phone").child("go"))
     assert h.state.phone.on
     click(mut w, mut h, mut sh, ui.key("root").child("phone").child("place").child("card").child("close"))
     assert !h.state.phone.on
@@ -213,4 +257,41 @@ test "the lawyer's details are kept with the settings" {
     w.input(mut h, .Commit { text: "Asha" })
     assert h.state.preferences.lawyer.name == "Asha"
     assert h.state.preferences_changed
+}
+
+test "the model is chosen under the question" {
+    for (width, height) in [(1440.0f32, 870.0f32), (1060.0, 560.0)] {
+        let w = ui.Scene.open<Msg>(65536, width, height)
+        let h = Harness { state: with_files() }
+        let sh = ui.FakeShell {}
+        send(mut h.state, .SwitchAgent { agent: .Codex })
+        send(mut h.state, .SwitchAgent { agent: .Claude })
+        let many: Vec<Model> = []
+        for i in 0u64..9 { many.push(Model { id: "m$i", name: "Model $i" }) }
+        send(mut h.state, .Checked { state: AgentState { agent: .Codex, login: .Ready, models: move many } })
+        send(mut h.state, .Checked { state: AgentState { agent: .Claude, login: .Ready, models: [Model { id: "opus", name: "Opus" }] } })
+        frame(mut w, h, mut sh)
+        click(mut w, mut h, mut sh, chat_button_id())
+        let pill = chat_card().child("line").child("box").child("bar").child("model").child("go")
+        click(mut w, mut h, mut sh, pill)
+        let .Some(list) = w.rect_of(model_list()) else { assert false; return }
+        let .Some(under) = w.rect_of(pill) else { assert false; return }
+        assert list.x == under.x && list.y + list.h + 8.0 == under.y
+        assert list.y >= HEADER_H + CORD
+        w.input(mut h, .Key { key: .Escape })
+        assert !h.state.ask.models && h.state.is_chatting()
+        frame(mut w, h, mut sh)
+        click(mut w, mut h, mut sh, pill)
+        let all = model_list().child("list").child("all")
+        click(mut w, mut h, mut sh, all.child("claude").index(1).child("go"))
+        assert h.state.preferences.active() == Option.Some(Agent.Claude) && h.state.preferences.model(.Claude) == "opus"
+        assert !h.state.ask.models
+        send(mut h.state, .ChooseModel { agent: .Codex, model: "m3" })
+        assert h.state.preferences.active() == Option.Some(Agent.Codex) && h.state.preferences.model(.Codex) == "m3"
+        assert h.state.preferences.model(.Claude) == "opus"
+        frame(mut w, h, mut sh)
+        click(mut w, mut h, mut sh, pill)
+        click(mut w, mut h, mut sh, model_list().child("more").child("settings").child("go"))
+        assert h.state.settings && h.state.tab is .Ai && !h.state.ask.models
+    }
 }

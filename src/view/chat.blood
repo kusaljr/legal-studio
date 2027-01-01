@@ -3,9 +3,11 @@
 namespace legal_blood
 
 const CHAT_W: f32 = 440.0
-const CHAT_H: f32 = 580.0
+const CHAT_H: f32 = 680.0
 const CHAT_HEAD: f32 = 56.0
-const CHAT_LINE: f32 = 68.0
+/// The box for asking, and the space it has with its margins.
+const ASK_H: f32 = 83.0
+const CHAT_LINE: f32 = ASK_H + 24.0
 const CHAT_LOGIN: f32 = 44.0
 const CHAT_PAD: f32 = 18.0
 /// The space between the chat and the edges of the window.
@@ -18,17 +20,21 @@ const BUBBLE_H: f32 = 46.0
 /// What the pages leave free at their end, so the button never hides the last line.
 const UNDER_CHAT: f32 = 90.0
 
-/// Where the chat or its button is in a window of this size, in points from its top left. It's a
-/// single line until something has been asked.
+/// Where the chat or its button is in a window of this size, in points from its top left. It's
+/// only as tall as the suggestions until something has been asked.
 fn chat_rect(s: State, window_w: f32, window_h: f32) -> ui.Rect {
     let w = BUBBLE_W
     let h = BUBBLE_H
     if s.is_chatting() {
-        let login = if s.preferences.active() is .Some(agent) && is_out_of_reach(s, agent) { CHAT_LOGIN } else { 0.0 }
         w = CHAT_W
-        h = if s.chat().is_none() { CHAT_HEAD + CHAT_LINE + login } else { std.num.min(CHAT_H, window_h - HEADER_H - CORD - CHAT_EDGE * 2.0) }
+        h = std.num.min(if s.chat().is_none() { empty_h(s) } else { CHAT_H }, window_h - HEADER_H - CORD - CHAT_EDGE * 2.0)
     }
     ui.Rect.new(window_w - CHAT_EDGE - w, window_h - CHAT_EDGE - h, w, h)
+}
+
+fn empty_h(s: State) -> f32 {
+    let login = if s.preferences.active() is .Some(agent) && is_out_of_reach(s, agent) { CHAT_LOGIN } else { 0.0 }
+    CHAT_HEAD + 12.0 + (SUGGESTION_H + SUGGESTION_GAP) * suggestions(s).len().to_f32() - SUGGESTION_GAP + login + CHAT_LINE
 }
 
 pub fn chat_card() -> ui.Id { ui.key("root").child("chat").child("row").child("card") }
@@ -69,11 +75,16 @@ fn chat(s: State, h: f32, mut v: ui.View<Msg>) {
         let ends = v.style(ui.Style { pad: ui.Insets { left: CHAT_PAD, top: 0.0, right: 10.0, bottom: 0.0 } })
         v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_HEAD - 1.0 }, gap: 4.0, align: .Center, style: ends }) { mut v =>
             one_line(mut v, "about", chat_name(s), 15.5, ui.FACE_SEMIBOLD, INK, 24.0)
-            for one in agents() { if s.preferences.is_on(one) { agent_choice(s, one, one == agent, mut v) } }
             icon_button(mut v, "close", "xmark", "Close", .CloseAsk, MUTED, 13.0)
         }
         rule(mut v, "rule")
-        if s.chat() is .Some(at) { chat_turns(s, at, mut v) }
+        if s.chat() is .Some(at) { chat_turns(s, at, mut v) } else {
+            let inset = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+            v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: SUGGESTION_GAP, justify: .End, style: inset }) { mut v =>
+                let all = suggestions(s)
+                for i in 0..all.len() { v.col_ix(i, ui.Box { w: .Fill }) { mut v => suggestion(all[i], mut v) } }
+            }
+        }
         if is_out_of_reach(s, agent) {
             let inset = v.style(ui.Style { pad: ui.Insets { left: CHAT_PAD, top: 8.0, right: 14.0, bottom: 0.0 } })
             v.row("login", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_LOGIN }, gap: 12.0, align: .Center, style: inset }) { mut v =>
@@ -81,8 +92,8 @@ fn chat(s: State, h: f32, mut v: ui.View<Msg>) {
                 outline_button(mut v, "settings", "Settings", .ShowTab { tab: .Ai })
             }
         }
-        let line = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
-        v.row("line", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_LINE - 1.0 }, gap: 8.0, align: .Center, style: line }) { mut v => ask_line(s, mut v) }
+        let line = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+        v.col("line", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_LINE }, style: line }) { mut v => ask_box(s, agent, mut v) }
     }
 }
 
@@ -111,32 +122,166 @@ fn chat_turns(s: State, at: u64, mut v: ui.View<Msg>) {
     rule(mut v, "under")
 }
 
-fn agent_choice(s: State, agent: Agent, here: bool, mut v: ui.View<Msg>) {
-    v.stack(agent.command(), ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 32.0 } }) { mut v =>
-        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(if here { rgb(HOVER) } else { ui.Color.clear() }), hover_bg: .Some(rgb(HOVER)), radius: CORNER })
-        v.button_box("go", agent.label(), .Fill, .Fill, st, .ChooseAgent { agent })
-        v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+const SUGGESTION_H: f32 = 42.0
+const SUGGESTION_GAP: f32 = 8.0
+
+fn suggestion(text: str, mut v: ui.View<Msg>) {
+    v.stack("pick", ui.Box { w: .Fill, h: .Fixed { pt: SUGGESTION_H } }) { mut v =>
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(rgb(INK)), border: .Some(rgb(LINE)), border_w: 1.0
+            bg: .Some(rgb(0xFFFFFF)), hover_bg: .Some(rgb(WASH)), pressed_bg: .Some(rgb(LINE))
+            radius: 12.0, pad: ui.Insets { left: 42.0, top: 11.0, right: 12.0, bottom: 10.0 }
+        })
+        v.button_box("go", text, .Fill, .Fill, st, .Suggest { text: text.clone() })
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 14.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+        v.row("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }) { mut v =>
             v.decorative()
-            agent_icon(s, mut v, agent, 18.0)
+            v.system_symbol("glyph", if text.starts_with("Write") { "square.and.pencil" } else { "text.alignleft" }, 18.0, 14.0, ui.FACE_MEDIUM, .Color { color: rgb(MUTED) })
         }
     }
 }
 
-fn ask_line(s: State, mut v: ui.View<Msg>) {
-    let back = Option.Some(rgb(WASH))
-    let typing = v.style(ui.Style { bg: back, hover_bg: back, pressed_bg: back, radius: 21.0, pad: ui.Insets.xy(16.0, 11.0), color: field_ink(s.ask.draft) })
-    v.text_field("question", "Ask, or have a document written", s.ask.draft, .{
-        h: .Fixed { pt: 42.0 }, font: .Some(font_for(s.ask.draft.value, 14.5, ui.FACE_REGULAR)), style: typing
-    }, |move change| .Draft { change: move change })
-    v.on_key(.Enter, ui.Mods {}, .SendQuestion)
-    let busy = is_answering(s)
-    v.stack("send", ui.Box { w: .Fixed { pt: 42.0 }, h: .Fixed { pt: 42.0 } }) { mut v =>
-        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(CLOTH)), hover_bg: .Some(rgb(CLOTH_DARK)), pressed_bg: .Some(rgb(CLOTH_DARKER)), radius: 21.0 })
+/// The question, with the model it goes to and the button that sends it under it.
+fn ask_box(s: State, agent: Agent, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(rgb(WASH)), radius: 18.0 })
+    v.col("box", ui.Box { w: .Fill, h: .Fixed { pt: ASK_H }, style: back }) { mut v =>
+        let clear = Option.Some(rgb(WASH))
+        let typing = v.style(ui.Style { bg: clear, hover_bg: clear, pressed_bg: clear, radius: 18.0, pad: ui.Insets { left: 16.0, top: 13.0, right: 16.0, bottom: 7.0 }, color: field_ink(s.ask.draft) })
+        v.text_field("question", "Ask, or have a document written", s.ask.draft, .{
+            h: .Fixed { pt: 42.0 }, font: .Some(font_for(s.ask.draft.value, 14.5, ui.FACE_REGULAR)), style: typing
+        }, |move change| .Draft { change: move change })
+        v.on_key(.Enter, ui.Mods {}, .SendQuestion)
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 7.0, top: 0.0, right: 7.0, bottom: 7.0 } })
+        v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }) { mut v =>
+            model_pill(s, agent, mut v)
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            send_button(is_answering(s), mut v)
+        }
+    }
+}
+
+fn send_button(busy: bool, mut v: ui.View<Msg>) {
+    v.stack("send", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 } }) { mut v =>
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(CLOTH)), hover_bg: .Some(rgb(CLOTH_DARK)), pressed_bg: .Some(rgb(CLOTH_DARKER)), radius: 17.0 })
         v.button_box("go", if busy { "Stop" } else { "Ask" }, .Fill, .Fill, hit, if busy { .StopAnswer } else { .SendQuestion })
         v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
-            v.system_symbol("icon", if busy { "stop.fill" } else { "arrow.up" }, 18.0, 15.0, ui.FACE_SEMIBOLD, .Color { color: rgb(0xFFFFFF) })
+            v.system_symbol("icon", if busy { "stop.fill" } else { "arrow.up" }, 16.0, 13.0, ui.FACE_SEMIBOLD, .Color { color: rgb(0xFFFFFF) })
+        }
+    }
+}
+
+const PILL_H: f32 = 34.0
+
+/// The model that answers, which opens the list of them.
+fn model_pill(s: State, agent: Agent, mut v: ui.View<Msg>) {
+    let model = s.preferences.model(agent)
+    let name = if model.is_empty() { agent.label() } else { model_name(s.agents[s.agent(agent)], model) }
+    let font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
+    v.stack("model", ui.Box { w: .Fixed { pt: std.num.min(v.measure_text(name, font) + 62.0, 280.0) }, h: .Fixed { pt: PILL_H } }) { mut v =>
+        let st = v.style(ui.Style {
+            font, color: .Some(rgb(INK)), bg: .Some(if s.ask.models { rgb(LINE) } else { ui.Color.clear() }), hover_bg: .Some(rgb(LINE))
+            radius: PILL_H / 2.0, pad: ui.Insets { left: 34.0, top: 8.0, right: 26.0, bottom: 7.0 }
+        })
+        v.button_box("go", name, .Fill, .Fill, st, .ToggleModels)
+        v.describe(if s.ask.models { ui.EXPANDED } else { 0u8 }, "")
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 11.0, bottom: 0.0 } })
+        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }) { mut v =>
+            v.decorative()
+            agent_icon(s, mut v, agent, 17.0)
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            v.system_symbol("chevron", "chevron.down", 11.0, 9.0, ui.FACE_MEDIUM, .Color { color: rgb(MUTED) })
+        }
+    }
+}
+
+const MODELS_W: f32 = 268.0
+const MODEL_H: f32 = 34.0
+/// The space around the list, and between its parts.
+const MODELS_PAD: f32 = 7.0
+
+pub fn model_list() -> ui.Id { ui.key("root").child("models").child("place").child("row").child("panel") }
+
+/// How tall the list is when all of it shows.
+fn models_h(s: State) -> f32 {
+    let h = MODELS_PAD * 2.0 + 2.0 + MODELS_PAD * 2.0 + 1.0 + MODEL_H
+    for agent in agents() {
+        if s.preferences.is_on(agent) { h += MODEL_H * (2 + s.agents[s.agent(agent)].models.len()).to_f32() + MODELS_PAD }
+    }
+    h - MODELS_PAD
+}
+
+/// The models of every agent that's on, right over the button that opens the list.
+fn models_layer(s: State, mut v: ui.View<Msg>) {
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("models", ui.Box { w: .Fill, h: .Fill, style: layer }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseModels)
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("away", ui.Box { w: .Fill, h: .Fill, style: clear })
+        v.on_click(.CloseModels)
+        v.decorative()
+        let at = chat_rect(s, v.width(), v.height())
+        let under = at.y + at.h - 12.0 - 7.0 - PILL_H - 8.0
+        let h = std.num.min(models_h(s), under - HEADER_H - CORD - 12.0)
+        v.col("place", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("above", .Fill, .Fixed { pt: under - h })
+            v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
+                v.spacer("before", .Fixed { pt: at.x + 19.0 }, .Fill)
+                models_panel(s, mut v)
+            }
+        }
+    }
+}
+
+fn models_panel(s: State, mut v: ui.View<Msg>) {
+    let card = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(LINE)), border_w: 1.0
+        radius: 12.0, shadow_blur: 28.0, shadow_dy: 8.0, shadow_alpha: 0.18, clip_children: true
+    })
+    let now = s.preferences.active()
+    v.col("panel", ui.Box { w: .Fixed { pt: MODELS_W }, h: .Fill, style: card }) { mut v =>
+        v.scroll("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let inset = v.style(ui.Style { pad: ui.Insets.all(MODELS_PAD) })
+            v.col("all", ui.Box { w: .Fill, gap: MODELS_PAD, style: inset }) { mut v =>
+                for agent in agents() {
+                    if !s.preferences.is_on(agent) { continue }
+                    v.col(agent.command(), ui.Box { w: .Fill }) { mut v => agent_models(s, agent, now == .Some(agent), mut v) }
+                }
+            }
+        }
+        rule(mut v, "rule")
+        let inset = v.style(ui.Style { pad: ui.Insets.all(MODELS_PAD) })
+        v.col("more", ui.Box { w: .Fill, style: inset }) { mut v => menu_line(mut v, "settings", "gearshape", "AI settings", .ShowTab { tab: .Ai }, MODEL_H) }
+    }
+}
+
+fn agent_models(s: State, agent: Agent, here: bool, mut v: ui.View<Msg>) {
+    let a = s.agents[s.agent(agent)]
+    let inset = v.style(ui.Style { pad: ui.Insets.xy(10.0, 0.0) })
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: MODEL_H }, gap: 9.0, align: .Center, style: inset }) { mut v =>
+        agent_icon(s, mut v, agent, 17.0)
+        one_line(mut v, "name", agent.label(), 13.0, ui.FACE_SEMIBOLD, INK, 20.0)
+        if is_out_of_reach(s, agent) { write(mut v, "login", login_text(a), 12.0, ui.FACE_REGULAR, RED) }
+    }
+    for i in 0..a.models.len() + 1 {
+        let id = if i == 0 { "" } else { a.models[i - 1].id.clone() }
+        let chosen = here && id == s.preferences.model(agent)
+        v.stack_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: MODEL_H } }) { mut v =>
+            let name = choice_name(a, i)
+            let st = v.style(ui.Style {
+                font: ui.Font.sized(13.5, if chosen { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }), color: .Some(rgb(INK))
+                bg: .Some(if chosen { rgb(WASH) } else { ui.Color.clear() }), hover_bg: .Some(rgb(HOVER)), pressed_bg: .Some(rgb(LINE))
+                radius: CORNER, pad: ui.Insets { left: 36.0, top: 8.0, right: 30.0, bottom: 7.0 }
+            })
+            v.button_box("go", name, .Fill, .Fill, st, .ChooseModel { agent, model: id.clone() })
+            v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            if chosen {
+                v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }) { mut v =>
+                    v.decorative()
+                    v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+                    v.system_symbol("icon", "checkmark", 14.0, 11.0, ui.FACE_SEMIBOLD, .Color { color: rgb(CLOTH) })
+                }
+            }
         }
     }
 }

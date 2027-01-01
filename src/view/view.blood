@@ -15,7 +15,7 @@ const CORD: f32 = 3.0
 const TITLE_X: f32 = 92.0
 
 /// The space on both sides of every page.
-const EDGE: f32 = 24.0
+const EDGE: f32 = 32.0
 
 /// The room to give a judgment, if that leaves enough for the case's details.
 const PAGE_W: f32 = 900.0
@@ -37,8 +37,10 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         }
         if s.can_ask() { chat_layer(s, mut v) }
         if s.drag.on { drag_layer(s, mut v) }
+        if s.ask.models && s.is_chatting() { models_layer(s, mut v) }
         if s.picker { picker_layer(s, mut v) }
         if s.google.menu { firm_menu_layer(s, mut v) }
+        if s.is_editing() { details_layer(s, mut v) }
         if s.phone.on { phone_layer(s, mut v) }
         if s.google.on { review_layer(s, mut v) }
     }
@@ -73,7 +75,7 @@ pub fn captcha_field() -> ui.Id {
 }
 
 /// Where the field for questions is.
-pub fn ask_field() -> ui.Id { chat_card().child("line").child("question") }
+pub fn ask_field() -> ui.Id { chat_card().child("line").child("box").child("question") }
 
 pub fn filter_field() -> ui.Id { court_list_panel().child("find") }
 
@@ -83,7 +85,7 @@ pub fn court_list_panel() -> ui.Id {
 
 /// How wide a case's details are while its judgment is open beside them.
 fn details_w(window_w: f32) -> f32 {
-    std.num.max(std.num.min(window_w - EDGE * 2.0 - 1.0 - PAGE_W, BAR_W), 420.0)
+    std.num.max(std.num.min(window_w - EDGE * 2.0 - 1.0 - PAGE_W, BAR_W), 404.0)
 }
 
 /// Where the judgment goes in a window of this size, in points from its top left.

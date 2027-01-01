@@ -1,0 +1,150 @@
+/// A client's notes: slips of colored paper, newest first, under the field that writes them.
+namespace legal_blood
+
+const SLIP_W: f32 = 270.0
+const SLIP_GAP: f32 = 20.0
+const SLIP_PAD: f32 = 20.0
+
+/// What's on a slip besides its text, with the space around it.
+const SLIP_REST: f32 = 78.0
+
+/// The sizes of a few words and of a longer text.
+const SLIP_BIG: f32 = 19.0
+const SLIP_SMALL: f32 = 14.5
+
+pub fn note_field() -> ui.Id { note_line().child("box").child("field") }
+
+fn note_line() -> ui.Id { ui.key("root").child("page").child("client").child("write") }
+
+fn slip_id(client: u64, column: u64, note: u64) -> ui.Id { client_body(client, .Notes).child("slips").index(column).index(note) }
+
+fn paper(color: NoteColor) -> u32 {
+    match color { .Yellow => 0xFFF1BF, .Rose => 0xFBE0E4, .Blue => 0xDFE9FC, .Green => 0xDDF1E3 }
+}
+
+/// A darker tone of the same paper, for a button under the pointer.
+fn paper_dark(color: NoteColor) -> u32 {
+    match color { .Yellow => 0xF8E29A, .Rose => 0xF4CBD2, .Blue => 0xC9DAF8, .Green => 0xC5E4CF }
+}
+
+fn paper_ink(color: NoteColor) -> u32 {
+    match color { .Yellow => 0x7A5A00, .Rose => 0x9A2F46, .Blue => 0x35559C, .Green => 0x2C6B46 }
+}
+
+fn paper_dot(color: NoteColor) -> u32 {
+    match color { .Yellow => 0xF2B233, .Rose => 0xDB6A80, .Blue => 0x6C91DE, .Green => 0x5FB07F }
+}
+
+/// The field for a new note, or for the one that's being changed. It stays over the slips.
+fn note_writer(s: State, mut v: ui.View<Msg>) {
+    let old = s.form.changing.is_some()
+    let color = if old { s.form.changed_color } else { s.form.note_color }
+    let inset = v.style(ui.Style { pad: ui.Insets { left: EDGE, top: 24.0, right: EDGE, bottom: 0.0 } })
+    v.col("write", ui.Box { w: .Fill, style: inset }) { mut v =>
+        let f = if old { s.form.changed } else { s.form.note }
+        let what: Field = if old { .Changed } else { .Note }
+        let done: Msg = if old { .KeepNote } else { .AddNote }
+        let sheet = Option.Some(rgb(paper(color)))
+        let back = v.style(ui.Style { bg: sheet, radius: 12.0, pad: ui.Insets { left: 4.0, top: 0.0, right: 12.0, bottom: 0.0 } })
+        v.row("box", ui.Box { w: .Fill, h: .Fixed { pt: 60.0 }, gap: 8.0, align: .Center, style: back }) { mut v =>
+            let typing = v.style(ui.Style {
+                bg: sheet, hover_bg: sheet, pressed_bg: sheet, radius: 11.0, pad: ui.Insets.xy(16.0, 17.0)
+                color: .Some(rgb(if f.value.is_empty() { paper_ink(color) } else { INK }))
+            })
+            v.text_field("field", "Write a note", f, .{ h: .Fixed { pt: 56.0 }, font: .Some(font_for(f.value, 16.0, ui.FACE_REGULAR)), style: typing }, |move change| .Edit { field: what, change: move change })
+            v.on_key(.Enter, ui.Mods {}, done.clone())
+            if old { v.on_key(.Escape, ui.Mods {}, .LeaveNote) }
+            v.row("colors", ui.Box { w: .Hug, align: .Center }) { mut v => for c in note_colors() { color_dot(c, c == color, mut v) } }
+            if old { slip_button(mut v, "leave", "Cancel", 74.0, ui.Color.clear(), rgb(paper_dark(color)), rgb(paper_ink(color)), .LeaveNote) }
+            let on = !f.value.trim().is_empty()
+            slip_button(mut v, "done", if old { "Save" } else { "Add" }, 68.0, rgb(if on { CLOTH } else { paper_dark(color) }), rgb(if on { CLOTH_DARK } else { paper_dark(color) }), rgb(if on { 0xFFFFFF } else { paper_ink(color) }), move done)
+        }
+    }
+}
+
+fn slip_button(mut v: ui.View<Msg>, key: str, label: str, w: f32, back: ui.Color, hover: ui.Color, ink: ui.Color, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(13.5, ui.FACE_MEDIUM), color: .Some(ink), bg: .Some(back), hover_bg: .Some(hover)
+        radius: CORNER, text_align: .Some(.Center), pad: ui.Insets.xy(8.0, 9.0)
+    })
+    v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 36.0 }, st, move msg)
+}
+
+fn color_dot(color: NoteColor, here: bool, mut v: ui.View<Msg>) {
+    v.stack(color.label(), ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 36.0 } }) { mut v =>
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()) })
+        v.button_box("go", color.label(), .Fill, .Fill, hit, .PickColor { color })
+        v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            let dot = v.style(ui.Style { bg: .Some(rgb(paper_dot(color))), radius: 10.0 })
+            v.col("dot", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: dot }) { mut v =>
+                if here { v.system_symbol("mark", "checkmark", 12.0, 9.5, ui.FACE_SEMIBOLD, .Color { color: rgb(0xFFFFFF) }) }
+            }
+        }
+    }
+}
+
+/// The slips, each under the shortest of the columns so far.
+fn notes_part(s: State, c: Client, room: f32, mut v: ui.View<Msg>) {
+    if c.notes.is_empty() { return nothing(mut v, "note.text", "No notes") }
+    let n = std.num.max(((room + SLIP_GAP) / (SLIP_W + SLIP_GAP)).to_u64(), 1)
+    let w = (room + SLIP_GAP) / n.to_f32() - SLIP_GAP
+    let inner = w - SLIP_PAD * 2.0
+    let tall: Vec<f32> = std.Vec.filled(n, 0.0)
+    let column: Vec<u64> = []
+    for text in c.notes {
+        let at: u64 = 0
+        for k in 1..n { if tall[k] < tall[at] { at = k } }
+        column.push(at)
+        let size = slip_size(text, inner, mut v)
+        tall[at] += slip_lines(text, size, inner, mut v) * size * 1.3 + SLIP_REST + SLIP_GAP
+    }
+    v.row("slips", ui.Box { w: .Fill, gap: SLIP_GAP }) { mut v =>
+        for k in 0..n {
+            v.col_ix(k, ui.Box { w: .Fixed { pt: w }, gap: SLIP_GAP }) { mut v =>
+                for i in 0..c.notes.len() {
+                    if column[i] == k { v.col_ix(i, ui.Box { w: .Fill }) { mut v => slip(s, c, i, inner, mut v) } }
+                }
+            }
+        }
+    }
+}
+
+fn slip_lines(text: str, size: f32, inner: f32, mut v: ui.View<Msg>) -> f32 {
+    (v.measure_text(text, font_for(text, size, ui.FACE_REGULAR)) / inner).ceil()
+}
+
+/// A few words are written large.
+fn slip_size(text: str, inner: f32, mut v: ui.View<Msg>) -> f32 { if slip_lines(text, SLIP_BIG, inner, mut v) <= 2.0 { SLIP_BIG } else { SLIP_SMALL } }
+
+fn slip(s: State, c: Client, i: u64, inner: f32, mut v: ui.View<Msg>) {
+    let mark = c.note_mark(i)
+    let here = s.form.changing == .Some(i)
+    let sheet = v.style(ui.Style {
+        bg: .Some(rgb(paper(mark.color))), radius: 6.0, border: .Some(if here { rgb(paper_dot(mark.color)) } else { ui.Color.clear() }), border_w: 2.0
+        pad: ui.Insets { left: SLIP_PAD, top: 18.0, right: 12.0, bottom: 10.0 }
+    })
+    v.col("slip", ui.Box { w: .Fill, gap: 14.0, style: sheet }) { mut v =>
+        let size = slip_size(c.notes[i], inner, mut v)
+        v.col("words", ui.Box { w: .Fixed { pt: inner }, min_h: 48.0 }) { mut v => write_long(mut v, "text", c.notes[i], size, INK, inner) }
+        v.row("end", ui.Box { w: .Fill, h: .Fixed { pt: 33.0 }, align: .Center }) { mut v =>
+            one_line(mut v, "day", note_day(mark.day, s.today), 12.5, ui.FACE_MEDIUM, paper_ink(mark.color), 18.0)
+            icon_button(mut v, "change", "pencil", "Edit note", .ChangeNote { note: i }, paper_ink(mark.color), 13.0, paper_dark(mark.color))
+            icon_button(mut v, "remove", "trash", "Remove note", .RemoveNote { note: i }, paper_ink(mark.color), 13.0, paper_dark(mark.color))
+        }
+    }
+}
+
+/// A day such as `2027-01-05` as it's said, or `""` for a note from before days were kept.
+fn note_day(day: str, today: str) -> str {
+    if day.is_empty() { return "" }
+    if day == today { return "Today" }
+    let parts = day.split("-")
+    if parts.len() != 3 { return day.clone() }
+    let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let month = parts[1].parse_u64() ?? 0
+    let date = parts[2].parse_u64() ?? 0
+    if month < 1 || month > 12 || date < 1 { return day.clone() }
+    "$date ${names[month - 1]} ${parts[0]}"
+}

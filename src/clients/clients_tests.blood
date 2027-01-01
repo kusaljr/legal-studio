@@ -67,3 +67,19 @@ test "every court has a key of its own" {
         seen.push(c.key())
     }
 }
+
+test "a note keeps its day and paper, beside older ones without" {
+    let c = std.json.decode<Client>("{\"id\":1,\"notes\":[\"b\",\"a\"]}")?
+    assert c.note_mark(0) == NoteMark {}
+    c.add_note("c", NoteMark { day: "2027-01-05", color: .Rose })
+    c.change_note(2, "a2", .Green)
+    let back = std.json.decode<Client>(std.json.encode(c))?
+    assert back.notes == ["c", "b", "a2"]
+    assert back.note_mark(0) == NoteMark { day: "2027-01-05", color: .Rose }
+    assert back.note_mark(1) == NoteMark {}
+    assert back.note_mark(2).color is .Green
+    c.remove_note(1)
+    assert c.notes == ["c", "a2"] && c.note_mark(1).color is .Green
+    assert note_day("2027-01-05", "2027-01-06") == "5 Jan 2027"
+    assert note_day("2027-01-05", "2027-01-05") == "Today"
+}

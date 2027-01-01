@@ -17,15 +17,24 @@ fn open_client_page(mut s: State, id: u64) {
     s.client = .Some(id)
     s.form = ClientForm {}
     s.files = FileFilter {}
+    if s.book.clients[at].files.is_empty() && !s.book.clients[at].cases.is_empty() { s.form.part = .Cases }
     s.form.name.set(s.book.clients[at].name)
     s.form.phone.set(s.book.clients[at].phone)
     s.form.email.set(s.book.clients[at].email)
     s.form.address.set(s.book.clients[at].address)
 }
 
-/// Closes the client's page. One who was added but never filled in isn't kept.
+/// True for a client who was added but never filled in, who isn't kept.
+fn is_unused(c: Client) -> bool { c.name.is_empty() && c.is_blank() }
+
+/// Goes back to the board if the details of a new client were closed without filling in any.
+fn drop_blank_client(mut s: State) {
+    if s.open_client() is .Some(at) && is_unused(s.book.clients[at]) { leave_client(mut s) }
+}
+
+/// Closes the client's page.
 fn leave_client(mut s: State) {
-    if s.open_client() is .Some(at) && s.book.clients[at].name.is_empty() && s.book.clients[at].is_blank() {
+    if s.open_client() is .Some(at) && is_unused(s.book.clients[at]) {
         let _ = try s.book.clients.remove(at)
         touch(mut s)
     }
@@ -57,6 +66,10 @@ fn edit_field(mut s: State, field: Field, move change: ui.FieldChange) {
             let _ = s.form.note.apply_change(change)
             return
         }
+        .Changed => {
+            let _ = s.form.changed.apply_change(change)
+            return
+        }
     }
     s.book.clients[at].auto = false
     touch(mut s)
@@ -66,8 +79,20 @@ fn add_note(mut s: State) {
     let at = s.open_client() ?? return
     let note = s.form.note.value.trim().clone()
     if note.is_empty() { return }
-    s.book.clients[at].notes.insert(0, move note) ?? ()
+    s.book.clients[at].add_note(move note, NoteMark { day: s.today.clone(), color: s.form.note_color })
     s.form.note.set("")
+    s.form.changing = .None
+    touch(mut s)
+}
+
+/// Saves the note being changed. One that's been emptied stays as it was.
+fn keep_note(mut s: State) {
+    let at = s.open_client() ?? return
+    let note = s.form.changing ?? return
+    s.form.changing = .None
+    let text = s.form.changed.value.trim().clone()
+    if text.is_empty() { return }
+    s.book.clients[at].change_note(note, move text, s.form.changed_color)
     touch(mut s)
 }
 

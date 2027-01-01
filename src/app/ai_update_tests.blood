@@ -82,3 +82,27 @@ test "signing in is noticed" {
 test "signing in runs the agent's own command" {
     assert sign_in_script("/a b:/it's", .Codex) == "#!/bin/sh\nPATH='/a b:/it'\\''s'\nexport PATH\ncd\nclear\nexec codex login\n"
 }
+
+test "the suggested questions fit what's on screen" {
+    let s = with_open_case()
+    send(mut s, .SwitchAgent { agent: .Claude })
+    send(mut s, .OpenAsk)
+    assert suggestions(s).contains("Write a पुनरावेदनपत्र")
+    show_judgment(mut s)
+    assert suggestions(s)[0] == "Summarize the फैसला"
+    assert suggestions(s).contains("Write a पुनरावेदनपत्र based on the फैसला")
+    assert suggestions(s).len() == 4
+    s.searches[0].found[0].case.decided = ""
+    assert suggestions(s).contains("Write a प्रतिउत्तरपत्र")
+
+    let id = s.book.add("Ram")
+    send(mut s, .Home)
+    send(mut s, .OpenClient { client: id })
+    send(mut s, .OpenAsk)
+    assert suggestions(s)[0] == "Write a lease agreement"
+    s.book.add_file(id, "a.pdf", "2027-01-01")
+    assert suggestions(s)[0] == "Summarize this client's files"
+    send(mut s, .Suggest { text: suggestions(s)[1].clone() })
+    assert s.ask.draft.value == "Write a lease agreement"
+    assert s.chats.is_empty()
+}

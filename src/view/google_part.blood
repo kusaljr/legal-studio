@@ -138,8 +138,8 @@ fn firm_menu(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-fn menu_line(mut v: ui.View<Msg>, key: str, symbol: str, label: str, move msg: Msg) {
-    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 } }) { mut v =>
+fn menu_line(mut v: ui.View<Msg>, key: str, symbol: str, label: str, move msg: Msg, h: f32 = 36.0) {
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
         let st = v.style(ui.Style {
             font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(rgb(INK)), bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(HOVER)), pressed_bg: .Some(rgb(LINE))
             radius: CORNER, pad: ui.Insets { left: 38.0, top: 9.0, right: 10.0, bottom: 8.0 }

@@ -95,9 +95,9 @@ fn place_page(s: State, store: Store, host: u64, info: ui.WindowInfo) needs { Pa
     PageHost.cover(if s.is_covered() { 1 } else { 0 })
 }
 
-/// A file's picture fills this many pixels, twice its size in points.
-const THUMB_PX_W: u64 = 336
-const THUMB_PX_H: u64 = 304
+/// A file's picture fills this many pixels, twice the largest size it's drawn at in points.
+const THUMB_PX_W: u64 = 504
+const THUMB_PX_H: u64 = 456
 
 /// Draws one of the open client's files that has no picture yet, or an old one, in the place of
 /// another client's. macOS makes them on its own time, so the first one that's done is taken.

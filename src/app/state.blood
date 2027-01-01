@@ -58,19 +58,38 @@ pub enum ReadJob {
 @derive(Copy, Eq)
 pub enum Job { Idle, Start { search: u64 }, Running { search: u64 }, Stop }
 
-/// What the fields on a client's page hold.
+/// The tabs of a client's page.
+@derive(Copy, Eq)
+pub enum ClientPart { Files, Cases, Notes }
+
+pub fn client_parts() -> [ClientPart; 3] { [.Files, .Cases, .Notes] }
+
+pub fn ClientPart.label(part: ClientPart) -> str {
+    match part { .Files => "Files", .Cases => "Cases", .Notes => "Notes" }
+}
+
+/// What the fields on a client's page hold, and the tab that's open.
 pub struct ClientForm {
+    pub part: ClientPart = .Files
     pub name: ui.TextField = ui.TextField {}
     pub phone: ui.TextField = ui.TextField {}
     pub email: ui.TextField = ui.TextField {}
     pub address: ui.TextField = ui.TextField {}
     pub note: ui.TextField = ui.TextField {}
-    /// True while it asks whether to delete the client.
+    /// The saved note being changed, and its new text.
+    pub changing: Option<u64> = .None
+    pub changed: ui.TextField = ui.TextField {}
+    /// The paper for a new note, and for the one being changed.
+    pub note_color: NoteColor = .Yellow
+    pub changed_color: NoteColor = .Yellow
+    /// True while the name and the ways to reach the client are being changed.
+    pub editing: bool = false
+    /// True while the details ask whether to delete the client.
     pub deleting: bool = false
 }
 
 @derive(Copy, Eq)
-pub enum Field { Name, Phone, Email, Address, Note }
+pub enum Field { Name, Phone, Email, Address, Note, Changed }
 
 /// A client's card being dragged on the board.
 @derive(Copy)
@@ -97,6 +116,8 @@ pub struct AskPanel {
     pub on: bool = false
     pub about: About = .Client { client: 0 }
     pub draft: ui.TextField = ui.TextField {}
+    /// True while the list of models is open.
+    pub models: bool = false
 }
 
 /// The client's file that's open, if `name` isn't empty.
@@ -254,6 +275,8 @@ pub struct State {
     pub file: FilePage = FilePage {}
     pub files: FileFilter = FileFilter {}
     pub phone: PhonePanel = PhonePanel {}
+    /// Today, such as `2027-01-05`.
+    pub today: str = ""
     pub thumbs: Vec<Thumb> = []
     pub chores: Vec<Chore> = []
     /// True while files may still arrive that were chosen or sent.
@@ -348,6 +371,11 @@ pub fn State.open_file(s: State) -> Option<(u64, str)> {
     if s.settings || s.shown.is_some() || s.file.name.is_empty() { return .None }
     let at = s.open_client() ?? return .None
     .Some((s.book.clients[at].id, s.file.name.clone()))
+}
+
+/// True while the client's details are open over their page.
+pub fn State.is_editing(s: State) -> bool {
+    s.form.editing && !s.settings && s.shown.is_none() && s.open_file().is_none() && s.open_client().is_some()
 }
 
 /// True while the document on screen is hidden by something the app draws over it.

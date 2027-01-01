@@ -46,6 +46,12 @@ fn switch_agent(mut s: State, agent: Agent) {
     s.preferences_changed = true
 }
 
+fn set_model(mut s: State, agent: Agent, move model: str) {
+    let at = s.preferences.at(agent)
+    s.preferences.agents[at].model = move model
+    s.preferences_changed = true
+}
+
 /// What a question asked from the page on screen is about.
 fn subject(s: State) -> Option<About> {
     if s.shown is .Some(at) {
@@ -63,7 +69,51 @@ fn open_ask(mut s: State) {
     if s.agents[s.agent(agent)].login is .Unchecked { check_agents(mut s) }
     if s.ask.about != about { s.ask.draft.set("") }
     s.ask.on = true
+    s.ask.models = false
     s.ask.about = about
+}
+
+/// Questions to start with about what's on screen, at most four.
+fn suggestions(s: State) -> Vec<str> {
+    match s.ask.about {
+        .Case { search, court } => about_case(s, search, court)
+        .Client { client } => if s.book.at(client) is .Some(at) { about_client(s, at) } else { [] }
+    }
+}
+
+fn about_case(s: State, search: u64, court: u64) -> Vec<str> {
+    let decided = false
+    for m in s.searches[search].found { if m.court == court { decided = !m.case.decided.is_empty() } }
+    if !decided {
+        return ["Summarize this case", "Write a प्रतिउत्तरपत्र", "Write a निवेदन for a new hearing date", "Write a वारिसनामा"]
+    }
+    let here = !saved_file(s, search, court).is_empty() || (s.reading.step is .Shown && s.is_reading(search, court))
+    let out: Vec<str> = []
+    if here { out.push("Summarize the फैसला"); out.push("List the laws and नजिर in the फैसला") } else { out.push("Summarize this case") }
+    // Nothing is above the Supreme Court, which can only look at its own decision again.
+    if s.courts[court].level is .Supreme { out.push("Write a निवेदन for पुनरावलोकन") } else {
+        out.push(if here { "Write a पुनरावेदनपत्र based on the फैसला" } else { "Write a पुनरावेदनपत्र" })
+        out.push("What is the last day to appeal?")
+    }
+    if out.len() < 4 { out.push("Write a वारिसनामा") }
+    out
+}
+
+fn about_client(s: State, at: u64) -> Vec<str> {
+    let c = s.book.clients[at]
+    let out: Vec<str> = []
+    if s.open_file().is_some() { out.push("Summarize this file") } else if !c.files.is_empty() { out.push("Summarize this client's files") }
+    for one in c.cases {
+        if one.judgment.is_empty() { continue }
+        if s.court_by_key(one.court) is .Some(court) && !(s.courts[court].level is .Supreme) {
+            out.push("Write a पुनरावेदनपत्र based on the फैसला")
+            break
+        }
+    }
+    for more in ["Write a lease agreement", "Write a वारिसनामा", "Write a legal notice", "Write a loan deed"] {
+        if out.len() < 4 { out.push(more.clone()) }
+    }
+    out
 }
 
 fn is_answering(s: State) -> bool { s.ask_job is .Start { .. } || s.ask_job is .Running { .. } }
@@ -79,6 +129,7 @@ fn send_question(mut s: State) {
     if !s.ask.on { return }
     let agent = s.preferences.active() ?? return
     let question = s.ask.draft.value.trim().clone()
+    s.ask.models = false
     if question.is_empty() || is_answering(s) || is_out_of_reach(s, agent) { return }
     let at = s.chat() ?? s.chats.len()
     if at == s.chats.len() { s.chats.push(s.chat_about(s.ask.about)) }

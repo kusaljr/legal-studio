@@ -34,11 +34,20 @@ pub enum Msg {
     /// Opens a client's page.
     OpenClient { client: u64 }
     NewClient
+    /// Opens or closes the client's details.
+    EditClient { on: bool }
     Find { change: ui.FieldChange }
     Edit { field: Field, change: ui.FieldChange }
     SetStage { stage: Stage }
+    ShowPart { part: ClientPart }
     AddNote
     RemoveNote { note: u64 }
+    /// Starts changing a note. `KeepNote` saves the change and `LeaveNote` drops it.
+    ChangeNote { note: u64 }
+    PickColor { color: NoteColor }
+    KeepNote
+    LeaveNote
+    FocusNote
     AskDelete { sure: bool }
     DeleteClient
     Dragged { client: u64, event: ui.DragEvent }
@@ -67,7 +76,12 @@ pub enum Msg {
     OpenAsk
     CloseAsk
     Draft { change: ui.FieldChange }
-    ChooseAgent { agent: Agent }
+    /// Puts a suggested question in the box, to be added to or sent.
+    Suggest { text: str }
+    ToggleModels
+    CloseModels
+    /// Has this agent answer from now on, with one of its models or its own default.
+    ChooseModel { agent: Agent, model: str }
     SendQuestion
     StopAnswer
     Heard { news: Heard }
@@ -343,7 +357,13 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .NewClient => {
             let id = s.book.add("")
             open_client_page(mut s, id)
+            s.form.editing = true
             cmds.after(std.time.millis(30), .FocusName)
+        }
+        .EditClient { on } => {
+            s.form.editing = on
+            s.form.deleting = false
+            if on { cmds.after(std.time.millis(30), .FocusName) } else { drop_blank_client(mut s) }
         }
         .Find { change } => { let _ = s.find.apply_change(change) }
         .Edit { field, change } => edit_field(mut s, field, move change)
@@ -351,11 +371,26 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.book.clients[at].stage = stage
             touch(mut s)
         }
+        .ShowPart { part } => s.form.part = part
         .AddNote => add_note(mut s)
         .RemoveNote { note } => if s.open_client() is .Some(at) {
-            let _ = try s.book.clients[at].notes.remove(note)
+            s.book.clients[at].remove_note(note)
+            s.form.changing = .None
             touch(mut s)
         }
+        .ChangeNote { note } => if s.open_client() is .Some(at) && note < s.book.clients[at].notes.len() {
+            s.form.changing = .Some(note)
+            s.form.changed.set(s.book.clients[at].notes[note])
+            s.form.changed_color = s.book.clients[at].note_mark(note).color
+            cmds.after(std.time.millis(30), .FocusNote)
+        }
+        .PickColor { color } => {
+            if s.form.changing.is_some() { s.form.changed_color = color } else { s.form.note_color = color }
+            cmds.focus(note_field())
+        }
+        .KeepNote => keep_note(mut s)
+        .LeaveNote => s.form.changing = .None
+        .FocusNote => if s.form.changing.is_some() { cmds.focus(note_field()) }
         .AskDelete { sure } => s.form.deleting = sure
         .DeleteClient => delete_client(mut s)
         .Dragged { client, event } => drag_card(mut s, client, event)
@@ -378,6 +413,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .OpenSettings => open_settings(mut s)
         .ShowTab { tab } => {
+            s.ask.models = false
             s.google.menu = false
             show_tab(mut s, tab)
         }
@@ -390,9 +426,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SwitchAgent { agent } => switch_agent(mut s, agent)
         .PickModel { agent } => s.picking = if s.picking == .Some(agent) { .None } else { .Some(agent) }
         .SetModel { agent, model } => {
-            let at = s.preferences.at(agent)
-            s.preferences.agents[at].model = move model
-            s.preferences_changed = true
+            set_model(mut s, agent, move model)
             s.picking = .None
         }
         .SignIn { agent } => {
@@ -405,11 +439,22 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             open_ask(mut s)
             cmds.after(std.time.millis(30), .FocusAsk)
         }
-        .CloseAsk => s.ask.on = false
+        .CloseAsk => {
+            s.ask.on = false
+            s.ask.models = false
+        }
         .Draft { change } => { let _ = s.ask.draft.apply_change(change) }
-        .ChooseAgent { agent } => {
+        .Suggest { text } => {
+            s.ask.draft.set(text)
+            cmds.after(std.time.millis(30), .FocusAsk)
+        }
+        .ToggleModels => s.ask.models = !s.ask.models
+        .CloseModels => s.ask.models = false
+        .ChooseModel { agent, model } => {
+            set_model(mut s, agent, move model)
             s.preferences.chosen = agent
-            s.preferences_changed = true
+            s.ask.models = false
+            cmds.after(std.time.millis(30), .FocusAsk)
         }
         .SendQuestion => send_question(mut s)
         .StopAnswer => stop_answer(mut s)
@@ -449,6 +494,6 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.google.on = s.has_firm()
         }
         .CloseReview => s.google.on = false
-        .FocusName => if s.shown.is_none() && s.client is .Some(id) { cmds.focus(name_field(id)) }
+        .FocusName => if s.is_editing() { cmds.focus(name_field()) }
     }
 }

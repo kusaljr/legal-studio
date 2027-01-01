@@ -72,9 +72,12 @@ test "a later search brings a saved case up to date" {
 test "a new client is kept only once something's filled in" {
     let s = State.new()
     send(mut s, .NewClient)
-    assert s.open_client().is_some()
+    assert s.is_editing()
     send(mut s, .Home)
     assert s.book.clients.is_empty()
+    send(mut s, .NewClient)
+    send(mut s, .EditClient { on: false })
+    assert s.book.clients.is_empty() && s.client.is_none()
 
     send(mut s, .NewClient)
     s.form.note.set("  calls on Sunday ")

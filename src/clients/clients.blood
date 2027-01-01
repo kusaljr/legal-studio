@@ -24,6 +24,23 @@ pub struct SavedCase {
     @std.Json(omit_empty) pub judgment: str = ""
 }
 
+/// The paper a note is on.
+@derive(Copy, Eq, std.Json)
+pub enum NoteColor { Yellow, Rose, Blue, Green }
+
+pub fn note_colors() -> [NoteColor; 4] { [.Yellow, .Rose, .Blue, .Green] }
+
+pub fn NoteColor.label(color: NoteColor) -> str {
+    match color { .Yellow => "Yellow", .Rose => "Rose", .Blue => "Blue", .Green => "Green" }
+}
+
+@derive(Eq, std.Json)
+pub struct NoteMark {
+    /// The day it was written, such as `2027-01-05`, or `""`.
+    @std.Json(omit_empty) pub day: str = ""
+    pub color: NoteColor = .Yellow
+}
+
 @derive(std.Json)
 pub struct Client {
     pub id: u64
@@ -34,7 +51,10 @@ pub struct Client {
     @std.Json(omit_empty) pub email: str = ""
     @std.Json(omit_empty) pub address: str = ""
     pub stage: Stage = .New
+    /// Newest first.
     @std.Json(omit_empty) pub notes: Vec<str> = []
+    /// What goes with each of `notes`. Shorter than it when the oldest ones are from before marks were kept.
+    @std.Json(omit_empty) pub note_marks: Vec<NoteMark> = []
     @std.Json(omit_empty) pub cases: Vec<SavedCase> = []
     /// Newest first.
     @std.Json(omit_empty) pub files: Vec<ClientFile> = []
@@ -135,6 +155,26 @@ pub fn Book.give_case_to_party(mut b: Book, court: str, number: str, name: str) 
     let spot = b.spot(court, number) ?? return
     let to = match b.named(name) { .Some(i) => b.clients[i].id, .None => b.add_auto(name, .Some(spot.client)) }
     b.give_case(court, number, to)
+}
+
+pub fn Client.note_mark(c: Client, note: u64) -> NoteMark { if note < c.note_marks.len() { c.note_marks[note].clone() } else { NoteMark {} } }
+
+pub fn Client.add_note(mut c: Client, move text: str, move mark: NoteMark) {
+    c.notes.insert(0, move text) ?? ()
+    c.note_marks.insert(0, move mark) ?? ()
+}
+
+/// Changes a note's text and paper. Its day stays the one it was written on.
+pub fn Client.change_note(mut c: Client, note: u64, move text: str, color: NoteColor) {
+    if note >= c.notes.len() { return }
+    c.notes[note] = move text
+    while c.note_marks.len() <= note { c.note_marks.push(NoteMark {}) }
+    c.note_marks[note].color = color
+}
+
+pub fn Client.remove_note(mut c: Client, note: u64) {
+    let _ = try c.notes.remove(note)
+    if note < c.note_marks.len() { let _ = try c.note_marks.remove(note) }
 }
 
 /// True for a client with nothing but a name.

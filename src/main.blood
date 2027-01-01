@@ -81,6 +81,7 @@ pub fn main() -> u8 {
                 let _ = r.with_window(Win.Main, |mut w| { s.icons = upload_icons(mut w) })
                 greeted = r.send(mut s, Win.Main, .Home, on)
             }
+            s.today = today()
             for msg in move work(mut s, mut lookup) { let _ = r.send(mut s, Win.Main, move msg, on) }
             if read_work(mut s, mut clerk, store) is .Some(news) {
                 let msg = Msg.Read { news: news.clone() }

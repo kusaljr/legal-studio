@@ -1,48 +1,45 @@
 /// A client's files: the grid on their page, and the window for sharing them with another device.
 namespace legal_blood
 
-const TILE_W: f32 = 168.0
-const TILE_PICTURE_H: f32 = 152.0
-const TILE_GAP: f32 = 16.0
+/// The narrowest tile, and how tall the picture is on it.
+const TILE_W: f32 = 189.0
+const TILE_PICTURE_H: f32 = 171.0
+const TILE_GAP: f32 = 24.0
 
-/// How many files there have to be before there's a field to find one.
+/// More files than this can be narrowed down by kind or by name.
 const MANY_FILES: u64 = 8
 
 /// The client's files, in as many columns as fit in `w`.
 fn files_part(s: State, c: Client, w: f32, mut v: ui.View<Msg>) {
-    v.row("files-head", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center }) { mut v =>
-        title(mut v, "title", "Files", 17.0)
-        if !c.files.is_empty() { write(mut v, "count", "${c.files.len()}", 15.0, ui.FACE_REGULAR, FAINT) }
-        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
-        symbol_button(mut v, "phone", "iphone", "Link device", INK, 160.0, .OpenPhone)
-        symbol_button(mut v, "add", "plus", "Add files", INK, 160.0, .ChooseFiles)
-    }
     if c.files.is_empty() {
-        write(mut v, "no-files", "No files", 13.5, ui.FACE_REGULAR, MUTED)
+        nothing(mut v, "doc", "No files")
         return
     }
-    gap(mut v, "files-g1", 6.0)
-    files_filter(s, c, mut v)
+    if c.files.len() > MANY_FILES || s.files.kind.is_some() {
+        files_filter(s, c, mut v)
+        gap(mut v, "files-g2", 18.0)
+    }
     let wanted = lowered(s.files.find.value.trim())
     let shown = c.files.filter { f => f.matches(wanted, s.files.kind) }
-    gap(mut v, "files-g2", 12.0)
     if shown.is_empty() {
         write(mut v, "none-found", "No files found", 13.5, ui.FACE_REGULAR, MUTED)
         return
     }
     let columns = std.num.max(((w + TILE_GAP) / (TILE_W + TILE_GAP)).to_u64(), 1)
-    v.col("files", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+    // The tiles share what's left of the line, so a full one ends where the page does.
+    let tile = (w + TILE_GAP) / columns.to_f32() - TILE_GAP
+    v.col("files", ui.Box { w: .Fill, gap: 28.0 }) { mut v =>
         let i: u64 = 0
         while i < shown.len() {
             v.row_ix(i, ui.Box { w: .Fill, gap: TILE_GAP }) { mut v =>
-                for k in i..std.num.min(i + columns, shown.len()) { file_tile(s, c.id, shown[k], mut v) }
+                for k in i..std.num.min(i + columns, shown.len()) { file_tile(s, c.id, shown[k], tile, mut v) }
             }
             i += columns
         }
     }
 }
 
-/// The kinds there are, and a field to find a file by its name once there are many.
+/// The kinds there are, and a field to find a file by its name.
 fn files_filter(s: State, c: Client, mut v: ui.View<Msg>) {
     v.row("files-filter", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 4.0, align: .Center }) { mut v =>
         kind_choice(mut v, "All", s.files.kind.is_none(), .None)
@@ -67,13 +64,14 @@ fn kind_choice(mut v: ui.View<Msg>, label: str, here: bool, kind: Option<FileKin
     v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
-fn file_tile(s: State, client: u64, f: ClientFile, mut v: ui.View<Msg>) {
-    v.stack(f.name, ui.Box { w: .Fixed { pt: TILE_W }, h: .Fixed { pt: TILE_PICTURE_H + 48.0 } }) { mut v =>
+fn file_tile(s: State, client: u64, f: ClientFile, w: f32, mut v: ui.View<Msg>) {
+    let h = w * TILE_PICTURE_H / TILE_W
+    v.stack(f.name, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h + 52.0 } }) { mut v =>
         let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(WASH)), radius: 10.0 })
         v.button_box("open", f.name, .Fill, .Fill, hit, .OpenFile { name: f.name.clone() })
-        v.col("face", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+        v.col("face", ui.Box { w: .Fill, h: .Fill, gap: 9.0 }) { mut v =>
             v.decorative()
-            file_picture(s, client, f.name, TILE_W, TILE_PICTURE_H, mut v)
+            file_picture(s, client, f.name, w, h, mut v)
             let inset = v.style(ui.Style { pad: ui.Insets.xy(4.0, 0.0) })
             v.col("about", ui.Box { w: .Fill, style: inset }) { mut v =>
                 one_line(mut v, "name", plain_name(f.name), 13.0, ui.FACE_MEDIUM, INK, 21.0)
