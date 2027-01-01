@@ -1,0 +1,94 @@
+/// Questions about the case on screen, newest first.
+namespace legal_blood
+
+fn ask_panel(s: State, mut v: ui.View<Msg>) {
+    let inset = v.style(ui.Style { pad: ui.Insets { left: EDGE, top: 0.0, right: EDGE, bottom: 0.0 } })
+    // The widest text there's room for on one line.
+    let room = v.width() - details_w(v.width()) - EDGE * 4.0 - 20.0
+    let agent = s.preferences.active() ?? .Claude
+    let a = s.agents[s.agent(agent)]
+    v.col("ask", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let ends = v.style(ui.Style { pad: ui.Insets { left: EDGE, top: 0.0, right: 12.0, bottom: 0.0 } })
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: TOP_H - 1.0 }, gap: 6.0, align: .Center, style: ends }) { mut v =>
+            title(mut v, "title", "Ask AI", 17.0)
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            for one in agents() { if s.preferences.is_on(one) { agent_choice(s, one, one == agent, mut v) } }
+            icon_button(mut v, "close", "xmark", "Close", .CloseAsk)
+        }
+        rule(mut v, "rule")
+        let line = v.style(ui.Style { pad: ui.Insets { left: EDGE, top: 16.0, right: EDGE, bottom: 12.0 } })
+        v.row("line", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: line }) { mut v =>
+            ask_line(s, mut v)
+        }
+        if is_out_of_reach(s, agent) {
+            v.row("login", ui.Box { w: .Fill, gap: 12.0, align: .Center, style: inset }) { mut v =>
+                write(mut v, "text", "${agent.label()} is ${if a.login is .Missing { "not installed" } else { "signed out" }}", 13.5, ui.FACE_REGULAR, RED)
+                outline_button(mut v, "settings", "Settings", .OpenSettings)
+            }
+            gap(mut v, "after-login", 12.0)
+        }
+        v.scroll("turns", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let chat = s.chat(s.courts[s.ask.court].key(), s.searches[s.ask.search].number)
+            if chat is .Some(at) {
+                let n = s.chats[at].turns.len()
+                for k in 0..n {
+                    let i = n - 1 - k
+                    let writing = k == 0 && (s.ask_job == .Running { chat: at } || s.ask_job == .Start { chat: at })
+                    v.col_ix(i, ui.Box { w: .Fill, gap: 8.0, style: inset }) { mut v => turn(s, s.chats[at].turns[i], writing, room, mut v) }
+                }
+            }
+            gap(mut v, "end", 30.0)
+        }
+    }
+}
+
+fn agent_choice(s: State, agent: Agent, here: bool, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(13.0, if here { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+    v.stack(agent.command(), ui.Box { w: .Fixed { pt: v.measure_text(agent.label(), font) + 46.0 }, h: .Fixed { pt: 32.0 } }) { mut v =>
+        let st = v.style(ui.Style {
+            font, color: .Some(rgb(if here { INK } else { MUTED })), bg: .Some(if here { rgb(HOVER) } else { ui.Color.clear() })
+            hover_bg: .Some(rgb(HOVER)), radius: CORNER, pad: ui.Insets { left: 34.0, top: 7.0, right: 10.0, bottom: 7.0 }
+        })
+        v.button_box("go", agent.label(), .Fill, .Fill, st, .ChooseAgent { agent })
+        v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 9.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }) { mut v =>
+            v.decorative()
+            agent_icon(s, mut v, agent, 18.0)
+        }
+    }
+}
+
+fn ask_line(s: State, mut v: ui.View<Msg>) {
+    let white = Option.Some(rgb(0xFFFFFF))
+    let typing = v.style(ui.Style {
+        bg: white, hover_bg: white, pressed_bg: white, border: .Some(rgb(EDGING)), border_w: 1.0, radius: CORNER
+        pad: ui.Insets.xy(14.0, 9.0), color: field_ink(s.ask.draft)
+    })
+    v.text_field("question", "Ask about this case", s.ask.draft, .{
+        h: .Fixed { pt: 40.0 }, font: .Some(font_for(s.ask.draft.value, 14.5, ui.FACE_REGULAR)), style: typing
+    }, |move change| .Draft { change: move change })
+    v.on_key(.Enter, ui.Mods {}, .SendQuestion)
+    if is_answering(s) { main_button(mut v, "stop", "Stop", 64.0, .StopAnswer) } else { main_button(mut v, "send", "Ask", 64.0, .SendQuestion) }
+}
+
+fn turn(s: State, t: Turn, writing: bool, room: f32, mut v: ui.View<Msg>) {
+    let bubble = v.style(ui.Style { bg: .Some(rgb(WASH)), radius: 10.0, pad: ui.Insets.xy(14.0, 11.0) })
+    v.col("question", ui.Box { w: .Fill, style: bubble }) { mut v => write_long(mut v, "text", t.question, 14.5, INK, room - 28.0) }
+    v.row("by", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }) { mut v =>
+        agent_icon(s, mut v, t.agent, 18.0)
+        write(mut v, "agent", t.agent.label(), 13.5, ui.FACE_SEMIBOLD, INK)
+        if writing { ui.kit.spinner(mut v, "busy", 13.0, rgb(MUTED)) }
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        if !writing && !t.answer.is_empty() { icon_button(mut v, "copy", "doc.on.doc", "Copy answer", .Copy { text: t.answer.trim().clone() }, MUTED, 12.0) }
+    }
+    v.col("answer", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+        let lines = t.answer.split("\n")
+        for i in 0..lines.len() {
+            if lines[i].trim().is_empty() { continue }
+            v.col_ix(i, ui.Box { w: .Fill }) { mut v => write_long(mut v, "text", lines[i], 14.5, INK, room) }
+        }
+    }
+    if !t.problem.is_empty() { write_long(mut v, "problem", t.problem, 13.5, RED, room) }
+    gap(mut v, "after", 18.0)
+}

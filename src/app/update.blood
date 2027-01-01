@@ -51,6 +51,26 @@ pub enum Msg {
     /// Makes one of the parties the client of the case on screen.
     GiveToParty { name: str }
     FocusName
+    OpenSettings
+    CloseSettings
+    CheckAgents
+    /// What a check found out about an agent.
+    Checked { state: AgentState }
+    SwitchAgent { agent: Agent }
+    /// Opens or closes the list of an agent's models.
+    PickModel { agent: Agent }
+    SetModel { agent: Agent, model: str }
+    SignIn { agent: Agent }
+    Install { agent: Agent }
+    OpenAsk
+    CloseAsk
+    Draft { change: ui.FieldChange }
+    ChooseAgent { agent: Agent }
+    SendQuestion
+    StopAnswer
+    Heard { news: Heard }
+    Copy { text: str }
+    FocusAsk
 }
 
 fn in_scope(s: State, court: u64) -> bool {
@@ -64,6 +84,7 @@ fn in_scope(s: State, court: u64) -> bool {
 /// Starts a search for what's in the bar. One that's still going is given up for it.
 fn submit(mut s: State) {
     s.picker = false
+    s.settings = false
     s.problem = ""
     let .Some(number) = parse_number(s.number.value) else {
         s.problem = "That doesn't look like a mudda number. Try one like 079-CP-0123."
@@ -189,6 +210,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.job = .Stop
         }
         .Home => {
+            s.settings = false
             s.shown = .None
             leave_client(mut s)
             s.choosing = false
@@ -229,6 +251,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.job = .Start { search: at }
         }
         .OpenJudgment => if s.shown is .Some(at) && s.searches[at].open is .Some(court) && !s.is_reading(at, court) {
+            s.ask.on = false
+            if s.is_reading(at, court) { return }
             s.reading = Reading { search: at, court, step: .Loading, captcha: s.reading.captcha }
             s.read_job = if saved_file(s, at, court).is_empty() { .Ask } else { .Reopen }
         }
@@ -256,7 +280,16 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .FocusCaptcha => if captcha_is_up(s) { cmds.focus(captcha_field()) }
         .Focus => cmds.focus(if s.picker { filter_field() } else { number_field() })
-        .Tick => if s.unsaved > 1 { s.unsaved -= 1 }
+        .Tick => {
+            if s.unsaved > 1 { s.unsaved -= 1 }
+            if s.signing_in.is_some() && s.settings {
+                s.recheck += 1
+                if s.recheck >= RECHECK {
+                    s.recheck = 0
+                    s.check_agents = true
+                }
+            }
+        }
         .Replied { search, reply } => record(mut s, search, move reply)
         .Finished => {
             let job = s.job
@@ -304,6 +337,42 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.book.give_case_to_party(key.0, key.1, name)
             touch(mut s)
         }
+        .OpenSettings => open_settings(mut s)
+        .CloseSettings => {
+            s.settings = false
+            s.signing_in = .None
+        }
+        .CheckAgents => check_agents(mut s)
+        .Checked { state } => checked(mut s, move state)
+        .SwitchAgent { agent } => switch_agent(mut s, agent)
+        .PickModel { agent } => s.picking = if s.picking == .Some(agent) { .None } else { .Some(agent) }
+        .SetModel { agent, model } => {
+            let at = s.preferences.at(agent)
+            s.preferences.agents[at].model = move model
+            s.preferences_changed = true
+            s.picking = .None
+        }
+        .SignIn { agent } => {
+            s.signing_in = .Some(agent)
+            s.recheck = 0
+            s.visit = .Some(.SignIn { agent })
+        }
+        .Install { agent } => s.visit = .Some(.Install { agent })
+        .OpenAsk => {
+            open_ask(mut s)
+            cmds.after(std.time.millis(30), .FocusAsk)
+        }
+        .CloseAsk => s.ask.on = false
+        .Draft { change } => { let _ = s.ask.draft.apply_change(change) }
+        .ChooseAgent { agent } => {
+            s.preferences.chosen = agent
+            s.preferences_changed = true
+        }
+        .SendQuestion => send_question(mut s)
+        .StopAnswer => stop_answer(mut s)
+        .Heard { news } => heard(mut s, move news)
+        .Copy { text } => s.copied = move text
+        .FocusAsk => if s.ask.on && !s.settings { cmds.focus(ask_field()) }
         .FocusName => if s.shown.is_none() && s.client is .Some(id) { cmds.focus(name_field(id)) }
     }
 }

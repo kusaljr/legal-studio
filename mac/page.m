@@ -1,7 +1,8 @@
 // The judgment shown in the window: a web view laid over the space the app keeps free for it.
-// Also reads the CAPTCHA's pixels. Everything here runs on the main thread.
+// Also reads the CAPTCHA's pixels, the text of a PDF and the icons. Everything here runs on the main thread.
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
+#import <PDFKit/PDFKit.h>
 #import <WebKit/WebKit.h>
 
 // From the `ui` package: the window behind a host handle.
@@ -170,5 +171,83 @@ uint64_t legal_image_pixels(const uint8_t *path, size_t path_len, uint8_t *out, 
         }
         CGImageRelease(image);
         return size;
+    }
+}
+
+// Writes as much of the PDF's text as fits in `out`, as UTF-8. Returns its length.
+uint64_t legal_pdf_text(const uint8_t *path, size_t path_len, uint8_t *out, size_t room) {
+    @autoreleasepool {
+        NSString *all = [[PDFDocument alloc] initWithURL:[NSURL fileURLWithPath:text(path, path_len)]].string;
+        NSData *bytes = [all dataUsingEncoding:NSUTF8StringEncoding];
+        size_t n = MIN(bytes.length, room);
+        if (n) memcpy(out, bytes.bytes, n);
+        return n;
+    }
+}
+
+static const uint8_t app_png[] = {
+#embed "icons/app.png"
+};
+static const uint8_t codex_png[] = {
+#embed "icons/codex.png"
+};
+static const uint8_t antigravity_png[] = {
+#embed "icons/antigravity.png"
+};
+
+static NSImage *embedded(const uint8_t *bytes, size_t len) {
+    return [[NSImage alloc] initWithData:[NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO]];
+}
+
+// Claude's logo isn't ours to hand out, so it's read from the copy Anthropic put on this Mac with
+// Claude Code's extension for VS Code and the editors made from it. Nil if there isn't one.
+static NSImage *claude_icon(void) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    for (NSString *editor in @[ @".vscode", @".vscode-insiders", @".cursor", @".windsurf", @".antigravity" ]) {
+        NSString *folder = [NSHomeDirectory() stringByAppendingPathComponent:[editor stringByAppendingPathComponent:@"extensions"]];
+        for (NSString *name in [files contentsOfDirectoryAtPath:folder error:nil]) {
+            if (![name hasPrefix:@"anthropic.claude-code-"]) continue;
+            NSString *logo = [folder stringByAppendingPathComponent:[name stringByAppendingPathComponent:@"resources/claude-logo.svg"]];
+            NSImage *image = [[NSImage alloc] initWithContentsOfFile:logo];
+            if (image.valid) return image;
+        }
+    }
+    return nil;
+}
+
+// Draws an agent's icon (0 Claude Code, 1 Codex, 2 Antigravity) as `side` by `side` RGBA pixels.
+// Returns 0 if there's no icon for it.
+uint64_t legal_icon_pixels(uint64_t which, uint64_t side, uint8_t *out, size_t room) {
+    @autoreleasepool {
+        if (side == 0 || side > 1024 || side * side * 4 > room) return 0;
+        NSImage *image = which == 0 ? claude_icon()
+            : which == 1            ? embedded(codex_png, sizeof codex_png)
+                                    : embedded(antigravity_png, sizeof antigravity_png);
+        if (!image) return 0;
+        memset(out, 0, side * side * 4);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef context = CGBitmapContextCreate(out, side, side, 8, side * 4, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(space);
+        if (!context) return 0;
+        CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:context flipped:NO];
+        [image drawInRect:NSMakeRect(0, 0, side, side)];
+        [NSGraphicsContext restoreGraphicsState];
+        CGContextRelease(context);
+        // The window wants colors that aren't multiplied by their alpha yet.
+        for (size_t i = 0; i < side * side * 4; i += 4) {
+            uint32_t alpha = out[i + 3];
+            if (alpha == 0 || alpha == 255) continue;
+            for (size_t k = i; k < i + 3; k++) out[k] = MIN((out[k] * 255 + alpha / 2) / alpha, 255);
+        }
+        return 1;
+    }
+}
+
+// A bare binary has no icon of its own in the Dock.
+void legal_dock_icon(void) {
+    @autoreleasepool {
+        NSApplication.sharedApplication.applicationIconImage = embedded(app_png, sizeof app_png);
     }
 }

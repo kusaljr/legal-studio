@@ -6,8 +6,7 @@ const SEARCH_W: f32 = 88.0
 
 fn bar(s: State, mut v: ui.View<Msg>) {
     let shell = v.style(ui.Style {
-        bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(0xD5D5D1)), border_w: 1.0, radius: BAR_H / 2.0
-        shadow_blur: 14.0, shadow_dy: 3.0, shadow_alpha: 0.06, pad: ui.Insets { left: 18.0, top: 7.0, right: 7.0, bottom: 7.0 }
+        bg: .Some(rgb(0xFFFFFF)), radius: 12.0, pad: ui.Insets { left: 16.0, top: 7.0, right: 7.0, bottom: 7.0 }
     })
     v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: BAR_H }, gap: 6.0, align: .Center, style: shell }) { mut v =>
         v.key(.Enter, ui.Mods {}, .Submit)
@@ -22,7 +21,7 @@ fn bar(s: State, mut v: ui.View<Msg>) {
         let rule = v.style(ui.Style { bg: .Some(rgb(LINE)) })
         v.rect("rule", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 24.0 }, style: rule })
         court_button(s, mut v)
-        dark_button(mut v, "go", "Search", SEARCH_W, .Submit)
+        main_button(mut v, "go", "Search", SEARCH_W, .Submit)
     }
 }
 
@@ -33,7 +32,7 @@ fn court_button(s: State, mut v: ui.View<Msg>) {
     v.stack("court", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 40.0 } }) { mut v =>
         let st = v.style(ui.Style {
             font, color: .Some(rgb(INK)), bg: .Some(if s.picker { rgb(HOVER) } else { ui.Color.clear() })
-            hover_bg: .Some(rgb(HOVER)), pressed_bg: .Some(rgb(LINE)), radius: 20.0
+            hover_bg: .Some(rgb(HOVER)), pressed_bg: .Some(rgb(LINE)), radius: CORNER
             pad: ui.Insets { left: 14.0, top: 10.0, right: 28.0, bottom: 8.0 }
         })
         v.button_box("open", name, .Fill, .Fill, st, .TogglePicker)
@@ -48,5 +47,10 @@ fn court_button(s: State, mut v: ui.View<Msg>) {
 }
 
 fn problem_line(s: State, mut v: ui.View<Msg>) {
-    if !s.problem.is_empty() { write(mut v, "problem", s.problem, 13.5, ui.FACE_REGULAR, RED) }
+    if s.problem.is_empty() { return }
+    v.row("problem", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        v.system_symbol("sign", "exclamationmark.triangle.fill", 15.0, 13.0, ui.FACE_MEDIUM, .Color { color: rgb(RED) })
+        v.decorative()
+        write(mut v, "text", s.problem, 13.5, ui.FACE_MEDIUM, RED)
+    }
 }

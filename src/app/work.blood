@@ -1,4 +1,5 @@
-/// The work outside the window that `on` asks for: the network, and the clients on disk.
+/// The work outside the window that `on` asks for: the network, the clients on disk, and the
+/// agents.
 namespace legal_blood
 
 /// Carries out the work `on` asked for. Returns the messages to send back.
@@ -81,5 +82,88 @@ fn store_work(mut s: State, store: Store, now: bool = false) needs { std.sys.Fs 
         if s.trouble == failed { s.trouble = "" }
     } else if s.trouble.is_empty() {
         s.trouble = failed
+    }
+}
+
+/// Writes the settings when they've changed.
+fn preferences_work(mut s: State, store: Store) needs { std.sys.Fs } {
+    if !s.preferences_changed { return }
+    s.preferences_changed = false
+    if !store.write_preferences(s.preferences) { s.trouble = "Couldn't save the settings" }
+}
+
+/// Checks the agents when asked to. Returns the messages to send back.
+fn check_work(mut s: State, mut checker: Checker) -> Vec<Msg> needs { std.sys.Process, std.sys.Clock } {
+    let out: Vec<Msg> = []
+    if s.check_agents && checker.is_done() {
+        s.check_agents = false
+        checker.begin()
+    }
+    for state in move checker.poll() { out.push(.Checked { state: move state }) }
+    out
+}
+
+/// Opens Terminal for an agent's own sign-in, or the browser on its maker's page.
+fn visit_work(mut s: State, checker: Checker, folder: str) needs { std.sys.Process, std.sys.Fs } {
+    let visit = s.visit ?? return
+    s.visit = .None
+    let target = match visit {
+        .Install { agent } => agent.install_page()
+        .SignIn { agent } => {
+            let script = "$folder/Sign in to ${agent.label()}.command"
+            let text = sign_in_script(checker.path, agent)
+            try { std.sys.Fs.write_atomic(script, text)? } catch { _ => return }
+            script
+        }
+    }
+    let cmd = std.sys.command("/bin/sh")
+    // Terminal only runs a file that's marked as a program.
+    let run = if visit is .SignIn { .. } { "chmod 700 \"$$1\" && exec /usr/bin/open \"$$1\"" } else { "exec /usr/bin/open \"$$1\"" }
+    add_args(mut cmd, ["-c", run, "sh", target])
+    let child = launch(cmd) ?? return
+    let _ = try child.close_exit()
+}
+
+/// Runs an agent's own sign-in with the PATH it was found on.
+pub fn sign_in_script(path: str, agent: Agent) -> str {
+    "#!/bin/sh\nPATH=${shell_quoted(path)}\nexport PATH\ncd\nclear\nexec ${agent.sign_in()}\n"
+}
+
+fn shell_quoted(text: str) -> str { "'${text.replace("'", "'\\''")}'" }
+
+/// The judgment of a case as a file on this Mac, or `""`.
+fn judgment_file(s: State, store: Store, search: u64, court: u64) -> str {
+    let kept = saved_file(s, search, court)
+    if !kept.is_empty() { return store.judgment_path(kept) }
+    if s.reading.step is .Shown && s.reading.search == search && s.reading.court == court { s.reading.source.clone() } else { "" }
+}
+
+/// Carries a question to its agent and the answer back.
+fn ask_work(mut s: State, mut asker: Asker, checker: Checker, store: Store) -> Vec<Heard> needs { std.sys.Process, std.sys.Fs, PageHost } {
+    match s.ask_job {
+        .Idle => []
+        .Stop => {
+            asker.stop()
+            s.ask_job = .Idle
+            []
+        }
+        .Running { .. } => asker.poll(checker.path)
+        // The agents can only be found once the PATH is known.
+        .Start { .. } if checker.path.is_empty() => []
+        .Start { chat } => {
+            s.ask_job = .Running { chat }
+            let at = s.ask.search
+            let case = match open_match(s, at) { .Some(k) => s.searches[at].found[k].case.clone(), .None => return [.Failed { why: "" }] }
+            let turns = s.chats[chat].turns.clone()
+            let agent = turns[turns.len() - 1].agent
+            let q = Question { agent, model: s.preferences.model(agent), case: move case, court: s.courts[s.ask.court].name.clone(), turns: move turns }
+            let file = judgment_file(s, store, at, s.ask.court)
+            match extension(file) {
+                "pdf" => q.judgment = pdf_text(file)
+                "doc" | "docx" | "rtf" | "odt" | "txt" | "html" => q.file = move file
+                _ => {}
+            }
+            if asker.ask(checker.path, move q) { [] } else { [.Failed { why: "" }] }
+        }
     }
 }

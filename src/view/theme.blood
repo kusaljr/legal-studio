@@ -1,20 +1,30 @@
-/// Colors and fonts.
+/// Colors and fonts. The red and gold are those of the cloth and cord around a court's case files.
 namespace legal_blood
 
 const INK: u32 = 0x1F1F1F
-const MUTED: u32 = 0x6F6F6B
-const FAINT: u32 = 0x9B9B96
-const LINE: u32 = 0xE6E6E3
-const WASH: u32 = 0xF4F4F2
-const HOVER: u32 = 0xECECE9
-const SIDE: u32 = 0xFAFAF9
-const GREEN: u32 = 0x1F7A4D
-const RED: u32 = 0xB3261E
-const LINK: u32 = 0x1A4FA3
+const MUTED: u32 = 0x66666B
+const FAINT: u32 = 0x96969C
+const LINE: u32 = 0xE4E4E9
+const EDGING: u32 = 0xD3D3DA
+const WASH: u32 = 0xF4F4F7
+const HOVER: u32 = 0xECECF1
+const SIDE: u32 = 0xF9F9FB
+
+/// The header, and the one button on a page that matters most.
+const CLOTH: u32 = 0xA3162E
+const CLOTH_DARK: u32 = 0x85101F
+const MARIGOLD: u32 = 0xF2B233
+
+/// Numbers and names that open something.
+const LINK: u32 = 0x24439B
+const GREEN: u32 = 0x1B7048
+const AMBER: u32 = 0x8A5800
+const RED: u32 = 0xC0341D
 
 fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
-/// The family for Nepali text. The system font's lines are too short for vowel signs such as the one in कु.
+/// The family for Nepali text and for titles in either script. The system font's lines are too short
+/// for vowel signs such as the one in कु.
 pub const NEPALI_FONT: str = "Kohinoor Devanagari"
 
 /// The Nepali faces sit here in the same order as `FACE_REGULAR`, `FACE_MEDIUM` and `FACE_SEMIBOLD`.

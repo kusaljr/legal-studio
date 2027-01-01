@@ -3,39 +3,59 @@ namespace legal_blood
 
 const LABEL_W: f32 = 132.0
 
-/// Where values start inside the gray box: its padding, a label and the gap after it.
-const VALUE_X: f32 = 18.0 + LABEL_W + 16.0
+/// Where values start beside their labels.
+const VALUE_X: f32 = LABEL_W + 16.0
+
+/// The space inside the cover, on every side.
+const COVER_PAD: f32 = 22.0
+
+/// The narrowest window that has room for the hearings beside the facts.
+const TWO_COLUMNS: f32 = 1240.0
+
+/// The dots and dates in front of the hearings.
+const RAIL_W: f32 = 14.0
+const DATE_W: f32 = 92.0
 
 fn case_page(s: State, at: u64, k: u64, mut v: ui.View<Msg>) {
     let court = s.searches[at].found[k].court
+    let c = s.searches[at].found[k].case
     let reading = s.is_reading(at, court)
-    let w = details_w(v.width())
-    // The widest text a value's column has room for on one line.
-    let room = if reading { w - VALUE_X - 40.0 } else { ONE_LINE_W }
+    let asking = s.is_asking(at, court)
+    let split = reading || asking
+    let beside = !split && !c.hearings.is_empty() && v.width() >= TWO_COLUMNS
+    let w = if split { details_w(v.width()) } else if beside { v.width() / 2.0 - EDGE * 2.0 } else { BAR_W }
+    w = std.num.min(w, BAR_W)
     v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("about", ui.Box { w: if reading { .Fixed { pt: w + EDGE * 2.0 } } else { .Fill }, h: .Fill }) { mut v =>
+        v.col("about", ui.Box { w: if split { .Fixed { pt: w + EDGE * 2.0 } } else { .Fill }, h: .Fill }) { mut v =>
             lane(mut v, "top", .Hug, 0.0, TOP_X) { mut v => case_head(s.courts[court].name, if s.searches[at].saved && s.client.is_some() { "client" } else if s.searches[at].saved { "clients" } else { "results" }, mut v) }
             v.scroll("case", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.col_ix(court, ui.Box { w: .Fill }) { mut v =>
+                v.row_ix(court, ui.Box { w: .Fill }) { mut v =>
                     lane(mut v, "facts", .Hug, 0.0) { mut v =>
                         if !s.problem.is_empty() {
                             problem_line(s, mut v)
                             gap(mut v, "g0", 14.0)
                         }
-                        case_heading(s.searches[at].found[k].case, if reading { w - 20.0 } else { 700.0 }, mut v)
-                        gap(mut v, "g1", 14.0)
-                        case_actions(s, at, k, !reading, mut v)
-                        gap(mut v, "g2", 18.0)
-                        case_details(s.searches[at].found[k].case, room, mut v)
+                        cover(c, w, mut v)
+                        gap(mut v, "g1", 16.0)
+                        case_actions(s, at, k, mut v)
+                        gap(mut v, "g2", 20.0)
+                        case_details(c, w - VALUE_X - 6.0, mut v)
+                        if !beside && !c.hearings.is_empty() {
+                            gap(mut v, "g3", 26.0)
+                            hearings(c, w - RAIL_W - DATE_W - 40.0, mut v)
+                        }
                         gap(mut v, "end", 40.0)
+                    }
+                    if beside {
+                        lane(mut v, "hearings", .Hug, 0.0) { mut v => hearings(c, w - RAIL_W - DATE_W - 40.0, mut v) }
                     }
                 }
             }
         }
-        if reading {
+        if split {
             let rule = v.style(ui.Style { bg: .Some(rgb(LINE)) })
             v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: rule })
-            judgment_panel(s, mut v)
+            if asking { ask_panel(s, mut v) } else { judgment_panel(s, mut v) }
         }
     }
 }
@@ -44,31 +64,69 @@ fn case_page(s: State, at: u64, k: u64, mut v: ui.View<Msg>) {
 fn case_head(court: str, back: str, mut v: ui.View<Msg>) {
     v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: TOP_H }, gap: 8.0, align: .Center }) { mut v =>
         back_button(back, .CloseCase, mut v)
-        write(mut v, "court", court, 20.0, ui.FACE_SEMIBOLD, INK)
+        title(mut v, "court", court, 20.0)
     }
 }
 
-fn case_heading(c: Case, room: f32, mut v: ui.View<Msg>) {
-    write_long(mut v, "parties", versus(c), 15.0, INK, room)
-    gap(mut v, "h2", 8.0)
-    v.row("stage", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
-        write(mut v, "number", c.number, 13.5, ui.FACE_MEDIUM, MUTED)
-        stage(c, 13.5, mut v)
+/// The cover of the case's file: its number, and who it's between, set out as the courts do it.
+fn cover(c: Case, w: f32, mut v: ui.View<Msg>) {
+    let wide = w >= 560.0
+    let st = v.style(ui.Style { bg: .Some(rgb(COVER)), radius: 12.0, pad: ui.Insets.all(COVER_PAD) })
+    v.col("cover", ui.Box { w: .Fill, style: st }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, gap: 14.0, align: .Center }) { mut v =>
+            title(mut v, "number", c.number, if wide { 32.0 } else { 26.0 }, CLOTH)
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            stage(c, mut v)
+        }
+        if c.plaintiffs.is_empty() && c.defendants.is_empty() { return }
+        gap(mut v, "g1", 16.0)
+        if wide {
+            v.row("sides", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+                let room = (w - COVER_PAD * 2.0 - 32.0 - VERSUS_W) / 2.0 - 6.0
+                side(mut v, "वादी", c.plaintiffs, room)
+                v.col("versus", ui.Box { w: .Fixed { pt: VERSUS_W } }) { mut v =>
+                    gap(mut v, "above", 24.0)
+                    write(mut v, "text", "विरुद्ध", 14.5, ui.FACE_MEDIUM, CLOTH)
+                }
+                side(mut v, "प्रतिवादी", c.defendants, room)
+            }
+        } else {
+            let room = w - COVER_PAD * 2.0 - 6.0
+            side(mut v, "वादी", c.plaintiffs, room)
+            gap(mut v, "g2", 10.0)
+            write(mut v, "versus", "विरुद्ध", 14.5, ui.FACE_MEDIUM, CLOTH)
+            gap(mut v, "g3", 10.0)
+            side(mut v, "प्रतिवादी", c.defendants, room)
+        }
     }
 }
 
-/// What can be done with the case: read its judgment, save it, or change whose it is.
-fn case_actions(s: State, at: u64, k: u64, offer: bool, mut v: ui.View<Msg>) {
+const COVER: u32 = 0xFBEFF0
+const VERSUS_W: f32 = 52.0
+
+fn side(mut v: ui.View<Msg>, label: str, names: Vec<str>, room: f32) {
+    v.col(label, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        write(mut v, "label", label, 13.0, ui.FACE_REGULAR, MUTED)
+        if names.is_empty() { write(mut v, "none", "—", 15.5, ui.FACE_REGULAR, INK) }
+        for i in 0..names.len() {
+            v.col_ix(i, ui.Box { w: .Fill }) { mut v => write_long(mut v, "name", names[i], 15.5, INK, room) }
+        }
+    }
+}
+
+/// What can be done with the case: read its judgment, ask about it, save it, or change whose it is.
+fn case_actions(s: State, at: u64, k: u64, mut v: ui.View<Msg>) {
     let court = s.searches[at].found[k].court
     let spot = s.saved_at(at, court)
     let kept = !saved_file(s, at, court).is_empty()
     v.row("actions", ui.Box { w: .Fill, h: .Fixed { pt: BACK_W }, gap: 8.0, align: .Center }) { mut v =>
-        if offer && (kept || !s.searches[at].found[k].case.decided.is_empty()) {
-            symbol_button(mut v, "judgment", "doc.text", if kept { "Open फैसला" } else { "Find the full फैसला" }, INK, 260.0, .OpenJudgment)
+        if !s.is_reading(at, court) && (kept || !s.searches[at].found[k].case.decided.is_empty()) {
+            symbol_button(mut v, "judgment", "doc.text", if kept { "Open फैसला" } else { "Find the full फैसला" }, 0xFFFFFF, 260.0, .OpenJudgment, true)
         }
+        if !s.is_asking(at, court) { symbol_button(mut v, "ask", "sparkles", "Ask AI", INK, 120.0, .OpenAsk) }
         if spot is .Some(where) {
             let c = s.book.clients[where.client]
-            symbol_button(mut v, "client", "bookmark.fill", shown_name(c), LINK, 280.0, .OpenClient { client: c.id })
+            symbol_button(mut v, "client", "bookmark.fill", shown_name(c), CLOTH, if s.is_asking(at, court) || s.is_reading(at, court) { 200.0 } else { 260.0 }, .OpenClient { client: c.id })
             icon_button(mut v, "change", if s.choosing { "chevron.up" } else { "chevron.down" }, "Change client", .ToggleClients)
         } else {
             symbol_button(mut v, "save", "bookmark", "Save case", INK, 260.0, .SaveCase)
@@ -90,7 +148,7 @@ fn client_choices(s: State, c: Case, spot: Spot, mut v: ui.View<Msg>) {
     for name in c.defendants { if !names.contains(name) { names.push(name.clone()) } }
     let rows = names.len()
     for one in s.book.clients { if !names.contains(one.name) { rows += 1 } }
-    let card = v.style(ui.Style { bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(LINE)), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(6.0) })
+    let card = v.style(ui.Style { bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(LINE)), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(6.0) })
     v.col("choices", ui.Box { w: .Fill, max_w: 380.0, style: card }) { mut v =>
         v.scroll("names", ui.Box { w: .Fill, h: .Fixed { pt: CHOICE_H * std.num.min(rows, 7).to_f32() } }) { mut v =>
             v.col("parties", ui.Box { w: .Fill }) { mut v =>
@@ -117,16 +175,13 @@ fn client_choices(s: State, c: Case, spot: Spot, mut v: ui.View<Msg>) {
     }
 }
 
+/// What the cover doesn't say.
 fn case_details(c: Case, room: f32, mut v: ui.View<Msg>) {
-    let body = v.style(ui.Style { bg: .Some(rgb(SIDE)), radius: 12.0, pad: ui.Insets.all(18.0) })
-    v.col("details", ui.Box { w: .Fill, gap: 9.0, style: body }) { mut v =>
-        fact(mut v, "मुद्दा नं", c.number, room)
+    v.col("details", ui.Box { w: .Fill }) { mut v =>
         fact(mut v, "रजिष्ट्रेशन नं", c.registration, room)
         fact(mut v, "दर्ता मिति", c.registered, room)
         fact(mut v, "मुद्दाको किसिम", c.kind, room)
         if c.subject != c.kind { fact(mut v, "विषय", c.subject, room) }
-        parties(mut v, "वादी", c.plaintiffs, room)
-        parties(mut v, "प्रतिवादी", c.defendants, room)
         fact(mut v, "वादी अधिवक्ता", c.plaintiff_lawyers, room)
         fact(mut v, "प्रतिवादी अधिवक्ता", c.defendant_lawyers, room)
         fact(mut v, "फाँट", c.section, room)
@@ -137,41 +192,52 @@ fn case_details(c: Case, room: f32, mut v: ui.View<Msg>) {
         fact(mut v, "सुरु अदालत", c.trial_court, room)
         fact(mut v, "सुरु फैसला मिति", c.trial_decided, room)
         fact(mut v, "सुरु न्यायाधीश", c.trial_judge, room)
-        if !c.hearings.is_empty() {
-            gap(mut v, "g1", 6.0)
-            write(mut v, "hearings-head", "पेशी विवरण (${c.hearings.len()})", 13.5, ui.FACE_SEMIBOLD, INK)
-            for i in 0..c.hearings.len() {
-                v.row_ix(i, ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
-                    let when = v.style(ink("", 13.0, ui.FACE_REGULAR, MUTED))
-                    v.text_box("date", c.hearings[i].date, .Fixed { pt: LABEL_W }, .Hug, when)
-                    v.col("what", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                        write_long(mut v, "outcome", if c.hearings[i].outcome.is_empty() { "—" } else { c.hearings[i].outcome }, 13.5, INK, room)
-                        if !c.hearings[i].judge.is_empty() { write_long(mut v, "judge", c.hearings[i].judge, 12.5, MUTED, room) }
-                    }
-                }
-            }
-        }
     }
 }
 
 fn fact(mut v: ui.View<Msg>, label: str, value: str, room: f32) {
     if value.is_empty() { return }
-    v.row(label, ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
-        let name = v.style(ink(label, 13.0, ui.FACE_REGULAR, MUTED))
-        v.text_box("label", label, .Fixed { pt: LABEL_W }, .Hug, name)
-        write_long(mut v, "value", value, 14.0, INK, room)
+    v.col(label, ui.Box { w: .Fill }) { mut v =>
+        rule(mut v, "rule")
+        let inset = v.style(ui.Style { pad: ui.Insets.xy(0.0, 9.0) })
+        v.row("line", ui.Box { w: .Fill, gap: 16.0, style: inset }) { mut v =>
+            let name = v.style(ink(label, 13.0, ui.FACE_REGULAR, MUTED))
+            v.text_box("label", label, .Fixed { pt: LABEL_W }, .Hug, name)
+            write_long(mut v, "value", value, 14.5, INK, room)
+        }
     }
 }
 
-fn parties(mut v: ui.View<Msg>, label: str, names: Vec<str>, room: f32) {
-    if names.is_empty() { return }
-    v.row(label, ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
-        let name = v.style(ink(label, 13.0, ui.FACE_REGULAR, MUTED))
-        v.text_box("label", label, .Fixed { pt: LABEL_W }, .Hug, name)
-        v.col("names", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-            for i in 0..names.len() {
-                v.col_ix(i, ui.Box { w: .Fill }) { mut v => write_long(mut v, "name", names[i], 14.0, INK, room) }
-            }
+/// The case's days in court, latest first, along a line.
+fn hearings(c: Case, room: f32, mut v: ui.View<Msg>) {
+    heading_line(mut v, "hearings-head", "पेशी विवरण", c.hearings.len())
+    gap(mut v, "hearings-gap", 8.0)
+    v.col("hearings", ui.Box { w: .Fill }) { mut v =>
+        for i in 0..c.hearings.len() {
+            v.row_ix(i, ui.Box { w: .Fill, gap: 14.0 }) { mut v => hearing(c, i, room, mut v) }
         }
+    }
+}
+
+fn hearing(c: Case, i: u64, room: f32, mut v: ui.View<Msg>) {
+    let h = c.hearings[i]
+    let color = if i > 0 { 0xC3C3CB } else if c.decided.is_empty() { MARIGOLD } else { GREEN }
+    v.col("rail", ui.Box { w: .Fixed { pt: RAIL_W }, h: .Fill, align: .Center }) { mut v =>
+        v.decorative()
+        gap(mut v, "above", 4.0)
+        let dot = v.style(ui.Style { bg: .Some(rgb(color)), radius: 5.0 })
+        v.rect("dot", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: dot })
+        if i + 1 < c.hearings.len() {
+            gap(mut v, "between", 4.0)
+            let line = v.style(ui.Style { bg: .Some(rgb(LINE)) })
+            v.rect("line", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: line })
+        }
+    }
+    let when = v.style(ink("", 14.0, ui.FACE_MEDIUM, INK))
+    v.text_box("date", h.date, .Fixed { pt: DATE_W }, .Hug, when)
+    v.col("what", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+        write_long(mut v, "outcome", if h.outcome.is_empty() { "—" } else { h.outcome }, 14.5, INK, room)
+        if !h.judge.is_empty() { write_long(mut v, "judge", h.judge, 13.0, MUTED, room) }
+        gap(mut v, "after", 16.0)
     }
 }

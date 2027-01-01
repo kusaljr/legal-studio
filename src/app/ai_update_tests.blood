@@ -1,0 +1,83 @@
+namespace legal_blood
+
+fn ready(mut s: State, agent: Agent) { send(mut s, .Checked { state: AgentState { agent, login: .Ready } }) }
+
+test "asking leads to the settings until an agent is on" {
+    let s = with_open_case()
+    send(mut s, .OpenAsk)
+    assert s.settings
+    assert !s.ask.on
+    assert s.check_agents
+    send(mut s, .SwitchAgent { agent: .Codex })
+    assert s.preferences_changed
+    send(mut s, .CloseSettings)
+    send(mut s, .OpenAsk)
+    assert s.is_asking(0, 1)
+}
+
+test "a question is answered piece by piece, and the next one follows on" {
+    let s = with_open_case()
+    send(mut s, .SwitchAgent { agent: .Claude })
+    send(mut s, .OpenAsk)
+    s.ask.draft.set(" when? ")
+    send(mut s, .Checked { state: AgentState { agent: .Claude, login: .SignedOut } })
+    send(mut s, .SendQuestion)
+    assert s.chats.is_empty()
+
+    ready(mut s, .Claude)
+    send(mut s, .SendQuestion)
+    assert s.ask_job == AskJob.Start { chat: 0 }
+    assert s.ask.draft.value.is_empty()
+    s.ask_job = .Running { chat: 0 }
+    send(mut s, .Heard { news: .Text { more: "In " } })
+    send(mut s, .Heard { news: .Text { more: "2080." } })
+    s.ask.draft.set("sure?")
+    send(mut s, .SendQuestion)
+    assert s.chats[0].turns.len() == 1
+    send(mut s, .Heard { news: .Done })
+    assert s.chats[0].turns[0].answer == "In 2080."
+    assert s.chats[0].turns[0].problem.is_empty()
+
+    send(mut s, .SwitchAgent { agent: .Codex })
+    ready(mut s, .Codex)
+    send(mut s, .SendQuestion)
+    assert s.chats.len() == 1
+    assert s.chats[0].turns[1].agent is .Codex
+    send(mut s, .StopAnswer)
+    assert s.ask_job is .Stop
+    send(mut s, .Heard { news: .Text { more: "late" } })
+    assert s.chats[0].turns[1].answer.is_empty()
+}
+
+test "the judgment makes way for questions and comes back" {
+    let s = with_open_case()
+    send(mut s, .SwitchAgent { agent: .Claude })
+    show_judgment(mut s)
+    assert s.shows_judgment()
+    send(mut s, .OpenAsk)
+    assert !s.shows_judgment()
+    send(mut s, .OpenJudgment)
+    assert s.shows_judgment()
+    send(mut s, .OpenSettings)
+    assert !s.shows_judgment()
+    send(mut s, .CloseSettings)
+    send(mut s, .OpenAsk)
+    send(mut s, .CloseAsk)
+    assert s.shows_judgment()
+}
+
+test "signing in is noticed" {
+    let s = State.new()
+    send(mut s, .OpenSettings)
+    send(mut s, .Checked { state: AgentState { agent: .Codex, login: .SignedOut } })
+    send(mut s, .SignIn { agent: .Codex })
+    s.check_agents = false
+    for _ in 0u64..RECHECK { send(mut s, .Tick) }
+    assert s.check_agents
+    ready(mut s, .Codex)
+    assert s.signing_in.is_none()
+}
+
+test "signing in runs the agent's own command" {
+    assert sign_in_script("/a b:/it's", .Codex) == "#!/bin/sh\nPATH='/a b:/it'\\''s'\nexport PATH\ncd\nclear\nexec codex login\n"
+}

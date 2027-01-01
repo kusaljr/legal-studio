@@ -4,6 +4,9 @@ namespace legal_blood
 /// Just less than the value column on a case's page in the smallest window.
 const ONE_LINE_W: f32 = 520.0
 
+/// How round buttons and fields are.
+const CORNER: f32 = 8.0
+
 fn write(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: u32) {
     let st = v.style(ink(text, size, face, color))
     v.text(key, text, st)
@@ -25,6 +28,20 @@ fn one_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color
     v.text_box(key, text, .Fill, .Fixed { pt: h }, st)
 }
 
+/// A page's title, in the same font whatever script it's in.
+fn title(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: u32 = INK) {
+    let st = v.style(ui.Style { font: ui.Font.sized(size, NEPALI_FACE + ui.FACE_SEMIBOLD), color: .Some(rgb(color)) })
+    v.text(key, text, st)
+}
+
+/// A heading inside a page, with how many things are under it.
+fn heading_line(mut v: ui.View<Msg>, key: str, text: str, n: u64) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center }) { mut v =>
+        title(mut v, "title", text, 17.0)
+        if n > 0 { write(mut v, "count", "$n", 15.0, ui.FACE_REGULAR, FAINT) }
+    }
+}
+
 fn gap(mut v: ui.View<Msg>, key: str, h: f32) { v.spacer(key, .Fill, .Fixed { pt: h }) }
 
 /// A flat button with left-aligned text that keeps `right` points free at its other end.
@@ -43,24 +60,25 @@ fn plain_button(mut v: ui.View<Msg>, key: str, label: str, h: f32, right: f32, s
 
 fn outline_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
     let st = v.style(ui.Style {
-        font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(rgb(INK)), border: .Some(rgb(0xDADAD6)), border_w: 1.0
-        bg: .Some(rgb(0xFFFFFF)), hover_bg: .Some(rgb(WASH)), radius: 16.0, pad: ui.Insets.xy(14.0, 7.0)
+        font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(rgb(INK)), border: .Some(rgb(EDGING)), border_w: 1.0
+        bg: .Some(rgb(0xFFFFFF)), hover_bg: .Some(rgb(WASH)), radius: CORNER, pad: ui.Insets.xy(14.0, 7.0)
     })
     v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, move msg)
 }
 
-fn dark_button(mut v: ui.View<Msg>, key: str, label: str, w: f32, move msg: Msg) {
+/// The button for what a page is mainly for.
+fn main_button(mut v: ui.View<Msg>, key: str, label: str, w: f32, move msg: Msg) {
     let st = v.style(ui.Style {
-        font: ui.Font.sized(14.0, ui.FACE_MEDIUM), color: .Some(rgb(0xFFFFFF)), bg: .Some(rgb(INK)), hover_bg: .Some(rgb(0x3A3A3A))
-        pressed_bg: .Some(rgb(0x000000)), radius: 20.0, text_align: .Some(.Center), pad: ui.Insets.xy(12.0, 10.0)
+        font: ui.Font.sized(14.0, ui.FACE_MEDIUM), color: .Some(rgb(0xFFFFFF)), bg: .Some(rgb(CLOTH)), hover_bg: .Some(rgb(CLOTH_DARK))
+        pressed_bg: .Some(rgb(CLOTH_DARK)), radius: CORNER, text_align: .Some(.Center), pad: ui.Insets.xy(12.0, 10.0)
     })
     v.button_box(key, label, .Fixed { pt: w }, .Fixed { pt: 40.0 }, st, move msg)
 }
 
 /// A round button with only a symbol in it. `label` is what VoiceOver says.
-fn icon_button(mut v: ui.View<Msg>, key: str, symbol: str, label: str, move msg: Msg, color: u32 = INK, size: f32 = 15.0) {
+fn icon_button(mut v: ui.View<Msg>, key: str, symbol: str, label: str, move msg: Msg, color: u32 = INK, size: f32 = 15.0, hover: u32 = HOVER) {
     v.stack(key, ui.Box { w: .Fixed { pt: BACK_W }, h: .Fixed { pt: BACK_W } }) { mut v =>
-        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(HOVER)), radius: BACK_W / 2.0 })
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(hover)), radius: CORNER })
         v.button_box("go", label, .Fill, .Fill, hit, move msg)
         let inset = v.style(ui.Style { pad: ui.Insets.all((BACK_W - size - 3.0) / 2.0) })
         v.col("icon", ui.Box { w: .Fill, h: .Fill, style: inset }) { mut v =>
@@ -76,14 +94,16 @@ fn rule(mut v: ui.View<Msg>, key: str) {
     v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line })
 }
 
-/// An outlined button with a symbol before its text, which is cut off past `most` points.
-fn symbol_button(mut v: ui.View<Msg>, key: str, symbol: str, label: str, color: u32, most: f32, move msg: Msg) {
+/// A button with a symbol before its text, which is cut off past `most` points. It's outlined
+/// unless it's the `main` one on its page.
+fn symbol_button(mut v: ui.View<Msg>, key: str, symbol: str, label: str, color: u32, most: f32, move msg: Msg, main: bool = false) {
     let font = font_for(label, 13.0, ui.FACE_MEDIUM)
     let w = std.num.min(v.measure_text(label, font) + 50.0, most)
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 32.0 } }) { mut v =>
         let st = v.style(ui.Style {
-            font, color: .Some(rgb(INK)), border: .Some(rgb(0xDADAD6)), border_w: 1.0, bg: .Some(rgb(0xFFFFFF))
-            hover_bg: .Some(rgb(WASH)), radius: 16.0, pad: ui.Insets { left: 34.0, top: 7.0, right: 12.0, bottom: 6.0 }
+            font, color: .Some(rgb(if main { 0xFFFFFF } else { INK })), border: .Some(rgb(if main { CLOTH } else { EDGING })), border_w: 1.0
+            bg: .Some(rgb(if main { CLOTH } else { 0xFFFFFF })), hover_bg: .Some(rgb(if main { CLOTH_DARK } else { WASH }))
+           , radius: CORNER, pad: ui.Insets { left: 34.0, top: 7.0, right: 12.0, bottom: 6.0 }
         })
         v.button_box("go", label, .Fill, .Fill, st, move msg)
         let inset = v.style(ui.Style { pad: ui.Insets { left: 13.0, top: 0.0, right: 0.0, bottom: 0.0 } })
@@ -94,25 +114,53 @@ fn symbol_button(mut v: ui.View<Msg>, key: str, symbol: str, label: str, color: 
     }
 }
 
-/// A circle with the first letter of a client's name, in a color of their own.
-fn avatar(mut v: ui.View<Msg>, c: Client, size: f32) {
-    let tints: [(u32, u32); 6] = [
-        (0xE3ECFA, 0x24508F), (0xE2F2E8, 0x1F6B45), (0xFBEBDD, 0x94501B), (0xEFE6F8, 0x6A3E9A), (0xFBE4E6, 0x9B2F3C), (0xE0F1F3, 0x1E6570)
-    ]
-    let (back, front) = tints[c.id % 6]
-    let st = v.style(ui.Style { bg: .Some(rgb(back)), radius: size / 2.0 })
-    v.col("avatar", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, style: st }) { mut v =>
-        v.spacer("above", .Fixed { pt: 1.0 }, .Fill)
-        write(mut v, "letter", first_letter(c.name), size * 0.42, ui.FACE_SEMIBOLD, front)
-        v.spacer("below", .Fixed { pt: 1.0 }, .Fill)
+/// A switch. `label` is what VoiceOver says.
+fn toggle(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+    v.stack(key, ui.Box { w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 24.0 } }) { mut v =>
+        let track = rgb(if on { GREEN } else { 0xCBCBD2 })
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(track), hover_bg: .Some(track), pressed_bg: .Some(track), radius: 12.0 })
+        v.button_box("go", label, .Fill, .Fill, st, move msg)
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        let inset = v.style(ui.Style { pad: ui.Insets { left: if on { 18.0 } else { 2.0 }, top: 2.0, right: 0.0, bottom: 0.0 } })
+        v.col("place", ui.Box { w: .Fill, h: .Fill, style: inset }) { mut v =>
+            v.decorative()
+            let thumb = v.style(ui.Style { bg: .Some(rgb(0xFFFFFF)), radius: 10.0, shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.2 })
+            v.rect("thumb", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, style: thumb })
+        }
     }
+}
+
+/// The color of a client's file.
+fn file_color(client: u64) -> u32 {
+    let colors: [u32; 6] = [0x24439B, 0x2A7556, 0xB3243F, 0xA9660A, 0x6F3A85, 0x1D6F7B]
+    colors[client % 6]
+}
+
+/// The spine of a client's file, with the first letter of their name on it. Only the corners named
+/// in `round` are round.
+fn spine(mut v: ui.View<Msg>, c: Client, w: f32, h: ui.Sizing, letter: f32, round: ui.CornerRadii) {
+    let st = v.style(ui.Style { bg: .Some(rgb(file_color(c.id))), radii: .Some(round) })
+    v.col("spine", ui.Box { w: .Fixed { pt: w }, h, align: .Center, justify: .Center, style: st }) { mut v =>
+        write(mut v, "letter", first_letter(c.name), letter, ui.FACE_SEMIBOLD, 0xFFFFFF)
+    }
+}
+
+/// An agent's own icon as its maker draws it, or a plain symbol when there's no copy of it here.
+fn agent_icon(s: State, mut v: ui.View<Msg>, agent: Agent, size: f32) {
+    let icon = s.icons[s.agent(agent)]
+    if icon.is_none() {
+        v.system_symbol("icon", "terminal", size, size * 0.7, ui.FACE_MEDIUM, .Color { color: rgb(MUTED) })
+    } else {
+        v.image("icon", ui.Size { w: size, h: size }, icon)
+    }
+    v.decorative()
 }
 
 /// An outlined text field for the clients' pages.
 fn field(mut v: ui.View<Msg>, key: str, label: str, f: ui.TextField, w: ui.Sizing, send: |move ui.FieldChange| -> Msg) {
     let white = Option.Some(rgb(0xFFFFFF))
     let typing = v.style(ui.Style {
-        bg: white, hover_bg: white, pressed_bg: white, border: .Some(rgb(0xDADAD6)), border_w: 1.0, radius: 9.0
+        bg: white, hover_bg: white, pressed_bg: white, border: .Some(rgb(EDGING)), border_w: 1.0, radius: CORNER
         pad: ui.Insets.xy(11.0, 8.0), color: field_ink(f)
     })
     v.text_field(key, label, f, .{ w, h: .Fixed { pt: 36.0 }, font: .Some(font_for(f.value, 14.0, ui.FACE_REGULAR)), style: typing }, send)

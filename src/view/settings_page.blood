@@ -1,0 +1,102 @@
+/// The settings: which AI apps to use, and with which model.
+namespace legal_blood
+
+fn settings_page(s: State, mut v: ui.View<Msg>) {
+    v.col("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        lane(mut v, "top", .Hug, 0.0, TOP_X) { mut v =>
+            v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: TOP_H }, gap: 8.0, align: .Center }) { mut v =>
+                v.key(.Escape, ui.Mods {}, .CloseSettings)
+                icon_button(mut v, "back", "arrow.left", "Close settings", .CloseSettings)
+                title(mut v, "title", "Settings", 24.0)
+            }
+        }
+        v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            lane(mut v, "ai", .Hug, 0.0) { mut v => agent_rows(s, mut v) }
+        }
+    }
+}
+
+fn agent_rows(s: State, mut v: ui.View<Msg>) {
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center }) { mut v =>
+        title(mut v, "title", "AI", 17.0)
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        icon_button(mut v, "refresh", "arrow.clockwise", "Check again", .CheckAgents, MUTED, 13.0)
+    }
+    for agent in agents() {
+        v.col(agent.command(), ui.Box { w: .Fill }) { mut v => agent_row(s, agent, mut v) }
+    }
+    gap(mut v, "end", 40.0)
+}
+
+fn agent_row(s: State, agent: Agent, mut v: ui.View<Msg>) {
+    let a = s.agents[s.agent(agent)]
+    let on = s.preferences.is_on(agent)
+    let model = s.preferences.model(agent)
+    let open = s.picking == .Some(agent)
+    let card = v.style(ui.Style { bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(LINE)), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(18.0, 0.0) })
+    v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: 84.0 }, gap: 10.0, align: .Center, style: card }) { mut v =>
+        agent_icon(s, mut v, agent, 36.0)
+        v.spacer("space", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
+        v.col("about", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            v.row("name", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                write(mut v, "label", agent.label(), 16.0, ui.FACE_SEMIBOLD, INK)
+                if !a.version.is_empty() { write(mut v, "version", a.version, 12.5, ui.FACE_REGULAR, FAINT) }
+            }
+            v.row("login", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+                if a.login is .Checking {
+                    ui.kit.spinner(mut v, "busy", 11.0, rgb(MUTED))
+                } else {
+                    let dot = v.style(ui.Style { bg: .Some(rgb(login_color(a.login))), radius: 3.5 })
+                    v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot })
+                }
+                write(mut v, "text", login_text(a), 13.0, ui.FACE_REGULAR, MUTED)
+            }
+        }
+        match a.login {
+            .Missing => outline_button(mut v, "install", "Install", .Install { agent })
+            .SignedOut => outline_button(mut v, "sign-in", "Sign in", .SignIn { agent })
+            .Ready => if !a.models.is_empty() {
+                symbol_button(mut v, "model", if open { "chevron.up" } else { "chevron.down" }, model_name(a, model), MUTED, 240.0, .PickModel { agent })
+            }
+            .Unchecked | .Checking => {}
+        }
+        if !(a.login is .Missing) || on { toggle(mut v, "on", "Use ${agent.label()}", on, .SwitchAgent { agent }) }
+    }
+    if open {
+        gap(mut v, "before", 6.0)
+        models_list(a, model, mut v)
+    }
+    gap(mut v, "after", 10.0)
+}
+
+fn models_list(a: AgentState, model: str, mut v: ui.View<Msg>) {
+    let card = v.style(ui.Style { bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(LINE)), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(6.0) })
+    v.col("models", ui.Box { w: .Fill, style: card }) { mut v =>
+        v.scroll("list", ui.Box { w: .Fill, h: .Fixed { pt: CHOICE_H * std.num.min(a.models.len() + 1, 7).to_f32() } }) { mut v =>
+            plain_button(mut v, "default", "Default", CHOICE_H, 10.0, model.is_empty(), .SetModel { agent: a.agent, model: "" })
+            for i in 0..a.models.len() {
+                v.row_ix(i, ui.Box { w: .Fill }) { mut v =>
+                    plain_button(mut v, "pick", a.models[i].name, CHOICE_H, 10.0, a.models[i].id == model, .SetModel { agent: a.agent, model: a.models[i].id.clone() })
+                }
+            }
+        }
+    }
+}
+
+fn login_text(a: AgentState) -> str {
+    match a.login {
+        .Unchecked | .Checking => "Checking"
+        .Missing => "Not installed"
+        .SignedOut => "Signed out"
+        .Ready => if a.plan.is_empty() { "Signed in" } else { "Signed in, ${a.plan}" }
+    }
+}
+
+fn login_color(login: Login) -> u32 {
+    match login { .Ready => 0x2E9E62, .SignedOut => 0xE0A020, _ => 0xC3C3CB }
+}
+
+fn model_name(a: AgentState, model: str) -> str {
+    for one in a.models { if one.id == model { return one.name.clone() } }
+    if model.is_empty() { "Default model" } else { model.clone() }
+}

@@ -1,0 +1,113 @@
+/// The AI apps that can answer questions. Each is the maker's own command-line tool, run as it was
+/// installed and signed in with the user's own account. The app never sees or keeps a login.
+namespace legal_blood
+
+@derive(Copy, Eq, std.Json)
+pub enum Agent { Claude, Codex, Antigravity }
+
+pub fn agents() -> [Agent; 3] { [.Claude, .Codex, .Antigravity] }
+
+pub fn Agent.label(a: Agent) -> str {
+    match a {
+        .Claude => "Claude Code"
+        .Codex => "Codex"
+        .Antigravity => "Antigravity"
+    }
+}
+
+pub fn Agent.command(a: Agent) -> str {
+    match a {
+        .Claude => "claude"
+        .Codex => "codex"
+        .Antigravity => "agy"
+    }
+}
+
+/// Where the maker says how to install it.
+pub fn Agent.install_page(a: Agent) -> str {
+    match a {
+        .Claude => "https://code.claude.com/docs/en/setup"
+        .Codex => "https://developers.openai.com/codex/cli"
+        .Antigravity => "https://antigravity.google/product/antigravity-cli/"
+    }
+}
+
+/// The tool's own way to sign in, which runs in Terminal.
+pub fn Agent.sign_in(a: Agent) -> str {
+    match a {
+        .Claude => "claude auth login"
+        .Codex => "codex login"
+        .Antigravity => "agy login"
+    }
+}
+
+@derive(Eq)
+pub struct Model { pub id: str, pub name: str }
+
+@derive(Copy, Eq)
+pub enum Login { Unchecked, Checking, Missing, SignedOut, Ready }
+
+/// What the last check found out about an agent.
+pub struct AgentState {
+    pub agent: Agent
+    pub login: Login = .Unchecked
+    pub version: str = ""
+    /// The plan or kind of account it's signed in with.
+    pub plan: str = ""
+    /// What it can be asked to use, apart from its own default.
+    pub models: Vec<Model> = []
+}
+
+@derive(std.Json)
+pub struct Preference {
+    pub agent: Agent
+    pub on: bool = false
+    /// `""` leaves the choice to the agent.
+    pub model: str = ""
+}
+
+/// The choices made in Settings. No agent is used until it's turned on.
+@derive(std.Json)
+pub struct Preferences {
+    pub agents: Vec<Preference> = []
+    pub chosen: Agent = .Claude
+}
+
+pub fn Preferences.at(mut p: Preferences, agent: Agent) -> u64 {
+    for i in 0..p.agents.len() { if p.agents[i].agent == agent { return i } }
+    p.agents.push(Preference { agent })
+    p.agents.len() - 1
+}
+
+pub fn Preferences.is_on(p: Preferences, agent: Agent) -> bool {
+    for one in p.agents { if one.agent == agent { return one.on } }
+    false
+}
+
+pub fn Preferences.model(p: Preferences, agent: Agent) -> str {
+    for one in p.agents { if one.agent == agent { return one.model.clone() } }
+    ""
+}
+
+/// The agent to ask: the one last chosen, or another that's on.
+pub fn Preferences.active(p: Preferences) -> Option<Agent> {
+    if p.is_on(p.chosen) { return .Some(p.chosen) }
+    for agent in agents() { if p.is_on(agent) { return .Some(agent) } }
+    .None
+}
+
+/// The text at `path` inside a JSON value, or `""`.
+pub fn json_text(v: std.json.Value, path: [str]) -> str {
+    match v {
+        .Str { value } => if path.len() == 0 { value.clone() } else { "" }
+        .Bool { value } => if path.len() == 0 && value { "true" } else { "" }
+        .Object { keys, values } => {
+            if path.len() == 0 { return "" }
+            for i in 0..keys.len() { if keys[i] == path[0] { return json_text(values[i], path[1..path.len()]) } }
+            ""
+        }
+        _ => ""
+    }
+}
+
+pub fn read_json(text: str) -> std.json.Value { try { std.json.decode<std.json.Value>(text)? } catch { _ => .Null } }

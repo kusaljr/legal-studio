@@ -60,3 +60,22 @@ test "judgments are kept under plain names and can be dropped" {
         assert !judgment_name("high-1", "../a/व", "pdf").contains("/")
     }
 }
+
+test "settings are kept" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("legal-blood-store-")?
+        defer folder.close_quiet()
+        let s = Store { folder: folder.path() }
+        assert s.load_preferences().active().is_none()
+        let p = Preferences {}
+        let at = p.at(.Codex)
+        p.agents[at].on = true
+        p.agents[at].model = "a"
+        p.chosen = .Codex
+        assert s.write_preferences(p)
+        let back = s.load_preferences()
+        assert back.active() == Option.Some(Agent.Codex)
+        assert back.model(.Codex) == "a"
+        assert !back.is_on(.Claude)
+    }
+}

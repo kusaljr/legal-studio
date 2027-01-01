@@ -1,0 +1,172 @@
+/// Finds out which agents are installed and signed in, by asking each one.
+namespace legal_blood
+
+@derive(Copy, Eq)
+priv enum Look { Path, Version, Login, Models }
+
+/// 40 seconds in nanoseconds, after which an agent that says nothing is given up on.
+const PATIENCE: u64 = 40000000000
+
+struct Check { look: Look, state: AgentState, child: std.sys.IoChild, page: std.bytes.Bytes, since: u64 }
+
+pub struct Checker {
+    priv folder: str
+    /// The user's PATH, once it's known.
+    pub path: str = ""
+    priv waiting: bool = false
+    priv checks: Vec<Check> = []
+}
+
+pub fn Checker.new(folder: str) -> Checker { Checker { folder: folder.clone() } }
+
+/// Checks every agent again.
+pub fn Checker.begin(mut c: Checker) needs { std.sys.Process, std.sys.Clock } {
+    c.stop()
+    if c.path.is_empty() {
+        let child = launch(path_command()) ?? return
+        c.checks.push(Check { look: .Path, state: AgentState { agent: .Claude }, child: move child, page: std.bytes.Bytes.new(), since: std.sys.Clock.now() })
+        return
+    }
+    for agent in agents() { c.look(.Version, AgentState { agent, login: .Checking }) }
+}
+
+fn look_args(look: Look, agent: Agent) -> Vec<str> {
+    let name = agent.command()
+    match look {
+        .Path | .Version => [name, "--version"]
+        .Login => match agent {
+            .Claude => [name, "auth", "status"]
+            .Codex => [name, "login", "status"]
+            .Antigravity => [name, "models"]
+        }
+        .Models => [name, "debug", "models"]
+    }
+}
+
+fn Checker.look(mut c: Checker, look: Look, move state: AgentState) needs { std.sys.Process, std.sys.Clock } {
+    // Codex says whether it's signed in on its error output.
+    let errors = if look is .Login && state.agent is .Codex { "/dev/stdout" } else { "/dev/null" }
+    let child = launch(tool_command(c.path, c.folder, "/dev/null", errors, look_args(look, state.agent))) ?? return
+    c.checks.push(Check { look, state: move state, child: move child, page: std.bytes.Bytes.new(), since: std.sys.Clock.now() })
+}
+
+pub fn Checker.is_done(c: Checker) -> bool { c.checks.is_empty() }
+
+/// Collects what has been found out and returns straight away.
+pub fn Checker.poll(mut c: Checker) -> Vec<AgentState> needs { std.sys.Process, std.sys.Clock } {
+    let out: Vec<AgentState> = []
+    let i: u64 = 0
+    while i < c.checks.len() {
+        let ended = c.checks[i].child.try_wait() ?? .None
+        drain_child(mut c.checks[i].child, mut c.checks[i].page)
+        let late = std.sys.Clock.now() > c.checks[i].since + PATIENCE
+        if ended.is_none() && !late {
+            i += 1
+            continue
+        }
+        let Check { look, state, child, page, .. } = c.checks.swap_remove(i) ?? break
+        if late { std.sys.IoChild.abort(move child) } else { let _ = try child.close_exit() }
+        let text = std.text.from_utf8_lossy(page.view_of())
+        let ok = ended == .Some(.Code { code: 0 })
+        if look is .Path {
+            c.path = read_path(text)
+            c.begin()
+            return out
+        }
+        if ended == .Some(.Code { code: 127 }) {
+            state.login = .Missing
+            out.push(move state)
+            continue
+        }
+        match look {
+            .Path => {}
+            .Version => {
+                state.version = read_version(text)
+                out.push(state.clone())
+                c.look(.Login, move state)
+            }
+            .Login => {
+                read_login(mut state, text, ok)
+                if state.login is .Ready && state.agent is .Codex { c.look(.Models, move state) } else { out.push(move state) }
+            }
+            .Models => {
+                state.models = read_codex_models(text)
+                out.push(move state)
+            }
+        }
+    }
+    out
+}
+
+/// The first number with dots in it.
+pub fn read_version(text: str) -> str {
+    let i: u64 = 0
+    while i < text.len() {
+        let end = i
+        while end < text.len() && (is_digit(text.byte(end)) || text.byte(end) == '.') { end += 1 }
+        if end > i && text[i..end].contains(".") { return text[i..end].clone() }
+        i = end + 1
+    }
+    ""
+}
+
+/// Reads what an agent says about its account.
+pub fn read_login(mut state: AgentState, text: str, ok: bool) {
+    state.login = if ok { .Ready } else { .SignedOut }
+    match state.agent {
+        .Claude => {
+            let v = read_json(text)
+            if json_text(v, ["loggedIn"]) != "true" { state.login = .SignedOut }
+            let plan = json_text(v, ["subscriptionType"])
+            state.plan = if plan.is_empty() { "API key" } else { "${first_letter(plan)}${plan[first_letter(plan).len()..plan.len()]}" }
+            state.models = [Model { id: "fable", name: "Fable" }, Model { id: "opus", name: "Opus" }, Model { id: "sonnet", name: "Sonnet" }, Model { id: "haiku", name: "Haiku" }]
+        }
+        .Codex => {
+            if text.contains("Not logged in") { state.login = .SignedOut }
+            state.plan = if text.contains("ChatGPT") { "ChatGPT" } else { "API key" }
+        }
+        .Antigravity => {
+            state.models = read_listed_models(text)
+            if state.models.is_empty() { state.login = .SignedOut }
+        }
+    }
+    if !(state.login is .Ready) { state.plan = "" }
+}
+
+/// Lines of a model's id, a tab and its name.
+fn read_listed_models(text: str) -> Vec<Model> {
+    let out: Vec<Model> = []
+    for line in text.split("\n") {
+        let at = line.find("\t") ?? continue
+        out.push(Model { id: line[0..at].trim().clone(), name: line[at + 1..line.len()].trim().clone() })
+    }
+    out
+}
+
+pub fn read_codex_models(text: str) -> Vec<Model> {
+    let out: Vec<Model> = []
+    if read_json(text) is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != "models" { continue }
+            if values[i] is .List { items } {
+                for k in 0..items.len() {
+                    if json_text(items[k], ["visibility"]) != "list" { continue }
+                    out.push(Model { id: json_text(items[k], ["slug"]), name: json_text(items[k], ["display_name"]) })
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn Checker.stop(mut c: Checker) needs { std.sys.Process } {
+    while !c.checks.is_empty() {
+        let Check { child, .. } = c.checks.pop() ?? break
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+pub fn Checker.close(move c: Checker) needs { std.sys.Process } {
+    let Checker { checks, .. } = move c
+    for one in move checks { std.sys.IoChild.abort(move one.child) }
+}

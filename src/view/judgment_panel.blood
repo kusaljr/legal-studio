@@ -13,7 +13,7 @@ fn judgment_panel(s: State, mut v: ui.View<Msg>) {
     v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let inset = v.style(ui.Style { pad: ui.Insets { left: EDGE, top: 0.0, right: 12.0, bottom: 0.0 } })
         v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: TOP_H - 1.0 }, align: .Center, style: inset }) { mut v =>
-            write(mut v, "title", "पूर्ण फैसला", 15.0, ui.FACE_SEMIBOLD, INK)
+            title(mut v, "title", "पूर्ण फैसला", 17.0)
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
             icon_button(mut v, "close", "xmark", "Close", .CloseJudgment)
         }
@@ -56,14 +56,14 @@ fn captcha_line(answer: ui.TextField, mut v: ui.View<Msg>) {
     v.row("line", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
         let white = Option.Some(rgb(0xFFFFFF))
         let typing = v.style(ui.Style {
-            bg: white, hover_bg: white, pressed_bg: white, border: .Some(rgb(0xD5D5D1)), border_w: 1.0, radius: 20.0
+            bg: white, hover_bg: white, pressed_bg: white, border: .Some(rgb(EDGING)), border_w: 1.0, radius: CORNER
             pad: ui.Insets.xy(16.0, 9.0), color: field_ink(answer)
         })
         v.text_field("answer", "CAPTCHA", answer, .{
             w: .Fixed { pt: 168.0 }, h: .Fixed { pt: 40.0 }, font: .Some(ui.Font.sized(15.0, ui.FACE_REGULAR)), style: typing
         }, |move change| .Captcha { change: move change })
         v.on_key(.Enter, ui.Mods {}, .SendCaptcha)
-        dark_button(mut v, "send", "Open", 64.0, .SendCaptcha)
+        main_button(mut v, "send", "Open", 64.0, .SendCaptcha)
     }
 }
 

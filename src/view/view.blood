@@ -1,11 +1,15 @@
-/// The window: the search bar on top, and under it the clients, one client, or what a search found.
+/// The window: the search bar on top, and under it the clients, one client, what a search found, or
+/// the settings.
 namespace legal_blood
 
 const BAR_W: f32 = 720.0
 
 /// The strip at the top of the window that holds its close, minimize and zoom buttons.
 const TITLE_H: f32 = 36.0
-const HEADER_H: f32 = TITLE_H + BAR_H + 16.0
+const HEADER_H: f32 = TITLE_H + BAR_H + 18.0
+
+/// The cord under the header.
+const CORD: f32 = 3.0
 
 /// Keeps text in that strip clear of the buttons.
 const TITLE_X: f32 = 92.0
@@ -21,8 +25,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: page }) { mut v =>
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             header(s, mut v)
-            rule(mut v, "rule")
-            if s.shown is .Some(at) {
+            if s.settings {
+                settings_page(s, mut v)
+            } else if s.shown is .Some(at) {
                 results_page(s, at, mut v)
             } else if s.open_client() is .Some(at) {
                 client_page(s, at, mut v)
@@ -36,22 +41,33 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
 }
 
 fn header(s: State, mut v: ui.View<Msg>) {
-    v.col("header", ui.Box { w: .Fill, h: .Fixed { pt: HEADER_H } }) { mut v =>
+    let cloth = v.style(ui.Style { bg: .Some(rgb(CLOTH)) })
+    v.col("header", ui.Box { w: .Fill, h: .Fixed { pt: HEADER_H }, style: cloth }) { mut v =>
         let inset = v.style(ui.Style { pad: ui.Insets { left: TITLE_X, top: 0.0, right: EDGE, bottom: 0.0 } })
         v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: TITLE_H }, align: .Center, style: inset }) { mut v =>
-            if !s.trouble.is_empty() { write(mut v, "trouble", s.trouble, 13.0, ui.FACE_REGULAR, RED) }
+            if !s.trouble.is_empty() { write(mut v, "trouble", s.trouble, 13.0, ui.FACE_MEDIUM, 0xFFFFFF) }
         }
-        lane(mut v, "ask", .Hug, 0.0) { mut v => bar(s, mut v) }
+        v.row("tools", ui.Box { w: .Fill, h: .Fixed { pt: BAR_H }, align: .Center }) { mut v =>
+            lane(mut v, "ask", .Hug, 0.0) { mut v => bar(s, mut v) }
+            icon_button(mut v, "settings", "gearshape", "Settings", if s.settings { .CloseSettings } else { .OpenSettings }, 0xFFFFFF, 16.0, CLOTH_DARK)
+            v.spacer("edge", .Fixed { pt: EDGE - 8.0 }, .Fixed { pt: 1.0 })
+        }
     }
+    let cord = v.style(ui.Style { bg: .Some(rgb(MARIGOLD)) })
+    v.rect("cord", ui.Box { w: .Fill, h: .Fixed { pt: CORD }, style: cord })
 }
 
 /// Where the number field is, for putting the cursor in it.
 pub fn number_field() -> ui.Id { search_bar().child("number") }
 
-pub fn search_bar() -> ui.Id { ui.key("root").child("page").child("header").child("ask").child("lane").child("bar") }
+pub fn search_bar() -> ui.Id { ui.key("root").child("page").child("header").child("tools").child("ask").child("lane").child("bar") }
 
 pub fn captcha_field() -> ui.Id {
     ui.key("root").child("page").child("results").child("body").child("panel").child("captcha").child("card").child("line").child("answer")
+}
+
+pub fn ask_field() -> ui.Id {
+    ui.key("root").child("page").child("results").child("body").child("ask").child("line").child("question")
 }
 
 pub fn filter_field() -> ui.Id { court_list_panel().child("find") }
@@ -68,14 +84,14 @@ fn details_w(window_w: f32) -> f32 {
 /// Where the judgment goes in a window of this size, in points from its top left.
 pub fn judgment_rect(window_w: f32, window_h: f32) -> ui.Rect {
     let x = details_w(window_w) + EDGE * 2.0 + 1.0
-    let y = HEADER_H + 1.0 + TOP_H
+    let y = HEADER_H + CORD + TOP_H
     ui.Rect.new(x, y, std.num.max(window_w - x, 0.0), std.num.max(window_h - y, 0.0))
 }
 
-/// A lane as wide as the search bar, against the left edge.
-fn lane(mut v: ui.View<Msg>, key: str, h: ui.Sizing, space: f32, left: f32 = EDGE, body: |mut ui.View<Msg>| -> ()) {
+/// A lane against the left edge, at most as wide as the search bar unless `most` says otherwise.
+fn lane(mut v: ui.View<Msg>, key: str, h: ui.Sizing, space: f32, left: f32 = EDGE, most: f32 = BAR_W, body: |mut ui.View<Msg>| -> ()) {
     let inset = v.style(ui.Style { pad: ui.Insets { left, top: 0.0, right: EDGE, bottom: 0.0 } })
     v.col(key, ui.Box { w: .Fill, h, style: inset }) { mut v =>
-        v.col("lane", ui.Box { w: .Fill, max_w: BAR_W, h, gap: space }) { mut v => body(mut v) }
+        v.col("lane", ui.Box { w: .Fill, max_w: most, h, gap: space }) { mut v => body(mut v) }
     }
 }

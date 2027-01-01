@@ -1,0 +1,47 @@
+/// Starts the agents' command-line tools.
+namespace legal_blood
+
+/// Runs "$@" with the user's own PATH, in a folder of its own and with its input from a file.
+/// Everything reaches the tool as its own argument, so nothing in a case is ever read by the shell.
+const RUN: str = "PATH=$$1; export PATH; cd \"$$2\" && exec <\"$$3\" 2>\"$$4\" || exit 126; shift 4; command -v \"$$1\" >/dev/null || exit 127; exec \"$$@\""
+
+/// Apps opened from Finder don't get the PATH set up in a terminal, so this asks the user's shell for it.
+const ASK_PATH: str = "\"$${SHELL:-/bin/zsh}\" -lic 'printf \"\\nAGENT_PATH=%s\\n\" \"$$PATH\"' </dev/null 2>/dev/null; printf \"\\nAGENT_HOME=%s\\n\" \"$$HOME\""
+
+
+fn launch(cmd: std.sys.Command) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    let child = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? } catch { std.sys.IoError { .. } => return .None }
+    child.close_stdin()
+    .Some(move child)
+}
+
+fn tool_command(path: str, folder: str, input: str, errors: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("/bin/sh")
+    add_args(mut cmd, ["-c", RUN, "sh", path.clone(), folder.clone(), input.clone(), errors.clone()])
+    add_args(mut cmd, args)
+    cmd
+}
+
+fn path_command() -> std.sys.Command {
+    let cmd = std.sys.command("/bin/sh")
+    add_args(mut cmd, ["-c", ASK_PATH])
+    cmd
+}
+
+/// The PATH in what `path_command` printed, with the usual places for these tools at the end.
+pub fn read_path(out: str) -> str {
+    let path = "/usr/bin:/bin:/usr/sbin:/sbin"
+    let home = ""
+    for line in out.split("\n") {
+        if line.starts_with("AGENT_PATH=/") { path = line["AGENT_PATH=".len()..line.len()].clone() }
+        if line.starts_with("AGENT_HOME=/") { home = line["AGENT_HOME=".len()..line.len()].clone() }
+    }
+    "$path:$home/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+}
+
+fn drain_child(mut child: std.sys.IoChild, mut page: std.bytes.Bytes) needs { std.sys.Process } {
+    loop {
+        let n = child.read_stdout_within(mut page, 0) ?? 0
+        if n == 0 { break }
+    }
+}

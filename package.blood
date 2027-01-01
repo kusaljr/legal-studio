@@ -11,7 +11,7 @@ Package {
         macos: Link {
             c_sources: ["mac/page.m"]
             c_flags: ["-std=c23", "-fobjc-arc"]
-            frameworks: ["AppKit", "ImageIO", "WebKit"]
+            frameworks: ["AppKit", "ImageIO", "PDFKit", "WebKit"]
         }
     } }
 }

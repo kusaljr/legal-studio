@@ -63,6 +63,22 @@ pub fn Store.write(s: Store, book: Book) -> bool needs { std.sys.Fs } {
     } catch { _ => false }
 }
 
+fn preferences_file(s: Store) -> str { "${s.folder}/settings.json" }
+
+/// The settings, or the ones the app starts with if there are none that can be read.
+pub fn Store.load_preferences(s: Store) -> Preferences needs { std.sys.Fs } {
+    try { std.json.decode<Preferences>(std.sys.Fs.read_text(preferences_file(s))?)? } catch { _ => Preferences {} }
+}
+
+pub fn Store.write_preferences(s: Store, p: Preferences) -> bool needs { std.sys.Fs } {
+    let text = std.json.encode(p)
+    try {
+        std.sys.Fs.make_dir_all(s.folder)?
+        std.sys.Fs.write_atomic(preferences_file(s), text)?
+        true
+    } catch { _ => false }
+}
+
 /// A plain name for a case's judgment, whatever letters its number has.
 pub fn judgment_name(court: str, number: str, extension: str) -> str {
     let out = "$court-"

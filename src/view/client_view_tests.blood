@@ -89,3 +89,49 @@ test "the case page saves the case and changes whose it is" {
     assert h.state.shown.is_none()
     assert h.state.open_client() == Option.Some(0u64)
 }
+
+test "an agent is set up in the settings and asked beside the case" {
+    let w = ui.Scene.open<Msg>(65536, 1060.0, 560.0)
+    let h = Harness { state: with_open_case() }
+    let sh = ui.FakeShell {}
+    frame(mut w, h, mut sh)
+    let page = ui.key("root").child("page")
+    click(mut w, mut h, mut sh, page.child("header").child("tools").child("settings").child("go"))
+    assert h.state.settings
+    let models: Vec<Model> = [Model { id: "opus", name: "Opus" }]
+    send(mut h.state, .Checked { state: AgentState { agent: .Claude, login: .Ready, models: move models } })
+    frame(mut w, h, mut sh)
+    let claude = page.child("settings").child("body").child("ai").child("lane").child("claude")
+    click(mut w, mut h, mut sh, claude.child("row").child("on").child("go"))
+    assert h.state.preferences.is_on(.Claude)
+    click(mut w, mut h, mut sh, claude.child("row").child("model").child("go"))
+    click(mut w, mut h, mut sh, claude.child("models").child("list").index(0).child("pick"))
+    assert h.state.preferences.model(.Claude) == "opus"
+    click(mut w, mut h, mut sh, page.child("settings").child("top").child("lane").child("row").child("back").child("go"))
+    assert !h.state.settings
+
+    let facts = page.child("results").child("body").child("about").child("case").index(1).child("facts").child("lane")
+    click(mut w, mut h, mut sh, facts.child("actions").child("ask").child("go"))
+    assert w.rect_of(ask_field()).is_some()
+    h.state.ask.draft.set("when?")
+    frame(mut w, h, mut sh)
+    w.input(mut h, .Focus { id: ask_field() })
+    w.input(mut h, .Key { key: .Enter })
+    assert h.state.ask_job == AskJob.Start { chat: 0 }
+}
+
+test "the page without clients adds the first one" {
+    let w = ui.Scene.open<Msg>(65536, 1060.0, 560.0)
+    let h = Harness { state: State.new() }
+    let sh = ui.FakeShell {}
+    frame(mut w, h, mut sh)
+    assert w.rect_of(board()).is_none()
+    click(mut w, mut h, mut sh, ui.key("root").child("page").child("home").child("none").child("card").child("new"))
+    assert h.state.book.clients.len() == 1
+    assert h.state.client.is_some()
+    h.state.book.clients[0].name = "Ram"
+    h.state.form.name.set("Ram")
+    send(mut h.state, .Home)
+    frame(mut w, h, mut sh)
+    assert w.rect_of(board()).is_some()
+}

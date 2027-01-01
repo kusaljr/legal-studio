@@ -28,12 +28,17 @@ pub fn main() -> u8 {
         let Loaded { book, trouble } = store.load()
         s.book = move book
         s.trouble = move trouble
+        s.preferences = store.load_preferences()
         let lookup = Lookup.idle()
         defer lookup.close()
         let folder = try { std.r#test.TempDir.with_prefix("legal-blood-")? } catch { std.sys.IoError { .. } => return 3 }
         defer folder.close_quiet()
         let clerk = Clerk.new(folder.path())
         defer clerk.close()
+        let checker = Checker.new(folder.path())
+        defer checker.close()
+        let asker = Asker.new(folder.path())
+        defer asker.close()
         defer PageHost.hide()
         let area = ui.Rect.new(0.0, 0.0, 960.0, 640.0)
         let measured = false
@@ -46,7 +51,7 @@ pub fn main() -> u8 {
                 } else {
                     shell.window_with(Win.Probe, "Legal Blood", window_spec(area, false))
                 }
-                if !(s.job is .Idle) || !(s.read_job is .Idle) || s.unsaved > 0 { shell.every("poll", std.time.millis(80), .Tick) }
+                if !(s.job is .Idle) || !(s.read_job is .Idle) || s.unsaved > 0 || !(s.ask_job is .Idle) || s.check_agents || !checker.is_done() || s.signing_in.is_some() { shell.every("poll", std.time.millis(80), .Tick) }
             },
             |_id, s, mut v| draw(s, mut v),
             on,
@@ -61,7 +66,11 @@ pub fn main() -> u8 {
                 r.wake_now()
                 continue
             }
-            if !greeted && r.is_open(Win.Main) { greeted = r.send(mut s, Win.Main, .Home, on) }
+            if !greeted && r.is_open(Win.Main) {
+                PageHost.dock_icon()
+                let _ = r.with_window(Win.Main, |mut w| { s.icons = upload_icons(mut w) })
+                greeted = r.send(mut s, Win.Main, .Home, on)
+            }
             for msg in move work(mut s, mut lookup) { let _ = r.send(mut s, Win.Main, move msg, on) }
             if read_work(mut s, mut clerk, store) is .Some(news) {
                 let msg = Msg.Read { news: news.clone() }
@@ -73,6 +82,14 @@ pub fn main() -> u8 {
                 }
                 let _ = r.send(mut s, Win.Main, move msg, on)
             }
+            for msg in move check_work(mut s, mut checker) { let _ = r.send(mut s, Win.Main, move msg, on) }
+            for news in move ask_work(mut s, mut asker, checker, store) { let _ = r.send(mut s, Win.Main, .Heard { news: move news }, on) }
+            visit_work(mut s, checker, folder.path())
+            if !s.copied.is_empty() {
+                let _ = r.with_window(Win.Main, |mut w| { let _ = w.clipboard_write(s.copied) })
+                s.copied = ""
+            }
+            preferences_work(mut s, store)
             store_work(mut s, store)
             place_page(s, r.window_handle(Win.Main), r.window(Win.Main) ?? ui.WindowInfo {})
         }

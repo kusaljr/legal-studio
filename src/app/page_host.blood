@@ -1,10 +1,13 @@
-/// The app's side of `mac/page.m`: the judgment laid over the window, and the CAPTCHA's pixels.
+/// The app's side of `mac/page.m`: the judgment laid over the window, the CAPTCHA's pixels and the icons.
 namespace legal_blood
 
 extern service PageHost {
     fn show(host: u64, path: [u8], x: f64, y: f64, w: f64, h: f64) = "legal_page_show"
     fn hide() = "legal_page_hide"
     fn pixels(path: [u8], mut out: [u8]) -> u64 = "legal_image_pixels"
+    fn icon(which: u64, side: u64, mut out: [u8]) -> u64 = "legal_icon_pixels"
+    fn dock_icon() = "legal_dock_icon"
+    fn pdf(path: [u8], mut out: [u8]) -> u64 = "legal_pdf_text"
 }
 
 /// Room for a CAPTCHA many times the size the site draws today.
@@ -23,7 +26,29 @@ fn upload_captcha(mut w: ui.Window, old: ui.ImageId, path: str) -> ui.ImageId ne
     w.replace_image(old, rgba, size >> 32, size & 0xFFFFFFFF)
 }
 
+/// Enough pixels for the largest size an agent's icon is drawn at, 36 points on a Retina display.
+const ICON_SIDE: u64 = 72
+
+/// Puts the agents' icons on the window, in the order of `agents`. One that isn't on this Mac stays `none`.
+fn upload_icons(mut w: ui.Window) -> [ui.ImageId; 3] needs { ui.WindowHost, PageHost } {
+    let icons = [ui.ImageId.none(), ui.ImageId.none(), ui.ImageId.none()]
+    for i in 0u64..3 {
+        let rgba = std.Vec.filled(ICON_SIDE * ICON_SIDE * 4, 0)
+        let texels: [u8] = rgba.view_of_mut()
+        if PageHost.icon(i, ICON_SIDE, mut texels) == 1 { icons[i] = w.replace_image(.none(), rgba, ICON_SIDE, ICON_SIDE) }
+    }
+    icons
+}
+
 /// Keeps the judgment over its space in the window, and off every other page.
 fn place_page(s: State, host: u64, info: ui.WindowInfo) needs { PageHost } {
     if s.shows_judgment() { show_page(host, s.reading.file, judgment_rect(info.w, info.h)) } else { PageHost.hide() }
+}
+
+/// The text in a PDF, or `""` if it's only pictures of pages.
+fn pdf_text(path: str) -> str needs { PageHost } {
+    let text = std.Vec.filled(MOST_TEXT, 0)
+    let out: [u8] = text.view_of_mut()
+    let n = PageHost.pdf(path, mut out)
+    std.text.from_utf8_lossy(text.view_of()[0..n]).trim().clone()
 }

@@ -1,0 +1,75 @@
+namespace legal_blood
+
+test "the PATH is found among whatever else a shell prints" {
+    let path = read_path("welcome!\n\nAGENT_PATH=/opt/x/bin:/usr/bin\n\nAGENT_HOME=/Users/a\n")
+    assert path.starts_with("/opt/x/bin:/usr/bin:")
+    assert path.contains(":/Users/a/.local/bin:")
+    assert read_path("").starts_with("/usr/bin:/bin:")
+}
+
+test "each agent's account is read from its own words" {
+    let claude = AgentState { agent: .Claude }
+    read_login(mut claude, "{\"loggedIn\": true, \"authMethod\": \"claude.ai\", \"subscriptionType\": \"team\"}", true)
+    assert claude.login is .Ready
+    assert claude.plan == "Team"
+    read_login(mut claude, "{\"loggedIn\": false}", false)
+    assert claude.login is .SignedOut
+    assert claude.plan.is_empty()
+
+    let codex = AgentState { agent: .Codex }
+    read_login(mut codex, "Logged in using ChatGPT\n", true)
+    assert codex.login is .Ready
+    assert codex.plan == "ChatGPT"
+    read_login(mut codex, "Not logged in\n", false)
+    assert codex.login is .SignedOut
+
+    let agy = AgentState { agent: .Antigravity }
+    read_login(mut agy, "Fetching available models...\ngemini-a\tGemini A (High)\ngemini-b\tGemini B\n", true)
+    assert agy.login is .Ready
+    assert agy.models == [Model { id: "gemini-a", name: "Gemini A (High)" }, Model { id: "gemini-b", name: "Gemini B" }]
+    read_login(mut agy, "", false)
+    assert agy.login is .SignedOut
+}
+
+test "versions and models are read" {
+    assert read_version("2.1.358 (Claude Code)") == "2.1.358"
+    assert read_version("codex-cli 0.180.0\n") == "0.180.0"
+    assert read_version("error") == ""
+    let models = read_codex_models("{\"models\":[{\"slug\":\"a\",\"display_name\":\"A\",\"visibility\":\"list\"},{\"slug\":\"b\",\"display_name\":\"B\",\"visibility\":\"hide\"}]}")
+    assert models == [Model { id: "a", name: "A" }]
+    assert read_codex_models("error: no").is_empty()
+}
+
+test "answers are heard from every agent" {
+    assert hear(.Claude, "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Case \"}},\"parent_tool_use_id\":null}") == .Some(.Text { more: "Case " })
+    assert hear(.Claude, "{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"hm\"}}}").is_none()
+    assert hear(.Claude, "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Case\"}]}}").is_none()
+    assert hear(.Claude, "{\"type\":\"result\",\"is_error\":false,\"result\":\"Case\"}") == .Some(.Done)
+    assert hear(.Claude, "{\"type\":\"result\",\"is_error\":true,\"result\":\"Not logged in\"}") == .Some(.Failed { why: "Not logged in" })
+
+    assert hear(.Codex, "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"Yes\"}}") == .Some(.Text { more: "Yes\n" })
+    assert hear(.Codex, "{\"type\":\"item.completed\",\"item\":{\"type\":\"reasoning\",\"text\":\"hm\"}}").is_none()
+    assert hear(.Codex, "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1}}") == .Some(.Done)
+    assert hear(.Codex, "{\"type\":\"turn.failed\",\"error\":{\"message\":\"limit\"}}") == .Some(.Failed { why: "limit" })
+
+    assert hear(.Antigravity, "{\"event\":\"step_update\",\"step_update\":{\"state\":\"ACTIVE\",\"step_type\":\"agent_response\",\"text_delta\":\"फै\"}}") == .Some(.Text { more: "फै" })
+    assert hear(.Antigravity, "{\"event\":\"step_update\",\"step_update\":{\"state\":\"DONE\",\"step_type\":\"user_input\"}}").is_none()
+    assert hear(.Antigravity, "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"x\"}}") == .Some(.Done)
+    assert hear(.Antigravity, "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"no\"}}") == .Some(.Failed { why: "no" })
+    for agent in agents() { assert hear(agent, "warning: not json").is_none() }
+}
+
+test "the prompt has the case, and the command line has nothing of it" {
+    let q = Question {
+        agent: .Claude, model: "opus", case: a_case("राम", "श्याम"), court: "काठमाडौं जिल्ला अदालत", judgment: "ठहर"
+        turns: [Turn { question: "one?", agent: .Claude, answer: "1" }, Turn { question: "two?", agent: .Claude }]
+    }
+    let text = prompt(q)
+    for part in ["राम", "काठमाडौं", "ठहर", "one?", "You: 1", "two?"] { assert text.contains(part) }
+    for agent in agents() {
+        let args = ask_args(agent, q.model)
+        assert args[0] == agent.command()
+        assert args[args.len() - 1] == "opus"
+        for arg in args { assert !arg.contains("राम") }
+    }
+}

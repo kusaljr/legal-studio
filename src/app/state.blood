@@ -1,4 +1,4 @@
-/// What the app knows: the chosen courts, the searches and what came back, and the clients.
+/// What the app knows: the chosen courts, the searches and what came back, the clients, and the AI to ask.
 namespace legal_blood
 
 @derive(Copy, Eq)
@@ -83,6 +83,25 @@ pub struct Drag {
     pub dy: f32 = 0.0
 }
 
+/// Questions asked about one case. They last until the app closes.
+pub struct Chat { pub court: str, pub number: str, pub turns: Vec<Turn> = [] }
+
+/// The panel for asking about a case, which takes the judgment's place beside it.
+pub struct AskPanel {
+    pub on: bool = false
+    pub search: u64 = 0
+    pub court: u64 = 0
+    pub draft: ui.TextField = ui.TextField {}
+}
+
+/// What the main loop should do next about a question.
+@derive(Copy, Eq)
+pub enum AskJob { Idle, Start { chat: u64 }, Running { chat: u64 }, Stop }
+
+/// Something to open outside the app.
+@derive(Copy, Eq)
+pub enum Visit { SignIn { agent: Agent }, Install { agent: Agent } }
+
 pub struct State {
     pub courts: Vec<Court>
     pub number: ui.TextField = ui.TextField {}
@@ -109,6 +128,26 @@ pub struct State {
     pub filings: Vec<Filing> = []
     /// What went wrong with the clients' file.
     pub trouble: str = ""
+    /// True while the settings cover the page.
+    pub settings: bool = false
+    pub preferences: Preferences = Preferences {}
+    pub preferences_changed: bool = false
+    /// The agents' icons, in the same order as `agents`.
+    pub icons: [ui.ImageId; 3] = [ui.ImageId.none(), ui.ImageId.none(), ui.ImageId.none()]
+    pub agents: Vec<AgentState> = [AgentState { agent: .Claude }, AgentState { agent: .Codex }, AgentState { agent: .Antigravity }]
+    /// True when the agents should be checked again.
+    pub check_agents: bool = false
+    /// The agent whose models are listed.
+    pub picking: Option<Agent> = .None
+    /// The agent being signed in to in Terminal, and the ticks until it's checked again.
+    pub signing_in: Option<Agent> = .None
+    pub recheck: u64 = 0
+    pub visit: Option<Visit> = .None
+    pub chats: Vec<Chat> = []
+    pub ask: AskPanel = AskPanel {}
+    pub ask_job: AskJob = .Idle
+    /// Text for the clipboard.
+    pub copied: str = ""
 }
 
 pub fn State.new() -> State { State { courts: all_courts() } }
@@ -131,11 +170,26 @@ pub fn State.scope_name(s: State, scope: Scope) -> str {
 
 /// True while the judgment panel belongs on the page for this case.
 pub fn State.is_reading(s: State, search: u64, court: u64) -> bool {
-    !(s.reading.step is .Closed) && s.reading.search == search && s.reading.court == court
+    !(s.reading.step is .Closed) && !s.is_asking(search, court) && s.reading.search == search && s.reading.court == court
+}
+
+/// True while the panel beside this case is the one for questions.
+pub fn State.is_asking(s: State, search: u64, court: u64) -> bool { s.ask.on && s.ask.search == search && s.ask.court == court }
+
+/// The questions asked about a case, as an index into `chats`.
+pub fn State.chat(s: State, court: str, number: str) -> Option<u64> {
+    for i in 0..s.chats.len() { if s.chats[i].court == court && s.chats[i].number == number { return .Some(i) } }
+    .None
+}
+
+pub fn State.agent(s: State, agent: Agent) -> u64 {
+    for i in 0..s.agents.len() { if s.agents[i].agent == agent { return i } }
+    0
 }
 
 /// True while the document itself is on screen.
 pub fn State.shows_judgment(s: State) -> bool {
+    if s.settings { return false }
     let at = s.shown ?? return false
     let court = s.searches[at].open ?? return false
     s.reading.step is .Shown && s.is_reading(at, court)

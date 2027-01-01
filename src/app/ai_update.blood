@@ -1,0 +1,92 @@
+/// How the AI settings and the questions about a case change.
+namespace legal_blood
+
+/// How many ticks apart the agents are checked while one is being signed in to: about 4 seconds.
+const RECHECK: u64 = 50
+
+fn open_settings(mut s: State) {
+    s.settings = true
+    s.picker = false
+    s.picking = .None
+    check_agents(mut s)
+}
+
+fn check_agents(mut s: State) {
+    s.check_agents = true
+    for i in 0..s.agents.len() { if !(s.agents[i].login is .Ready) && s.signing_in.is_none() { s.agents[i].login = .Checking } }
+}
+
+fn checked(mut s: State, move found: AgentState) {
+    let agent = found.agent
+    if found.login is .Checking {
+        s.agents[s.agent(agent)].version = move found.version
+        return
+    }
+    if s.signing_in == .Some(agent) && found.login is .Ready { s.signing_in = .None }
+    s.agents[s.agent(agent)] = move found
+}
+
+fn switch_agent(mut s: State, agent: Agent) {
+    let at = s.preferences.at(agent)
+    s.preferences.agents[at].on = !s.preferences.agents[at].on
+    if s.preferences.agents[at].on { s.preferences.chosen = agent }
+    s.preferences_changed = true
+}
+
+/// Opens the panel for the case on screen, or the settings if no agent is on yet.
+fn open_ask(mut s: State) {
+    let at = s.shown ?? return
+    let court = s.searches[at].open ?? return
+    let agent = s.preferences.active() ?? return open_settings(mut s)
+    if s.agents[s.agent(agent)].login is .Unchecked { check_agents(mut s) }
+    if s.ask.search != at || s.ask.court != court { s.ask.draft.set("") }
+    s.ask.on = true
+    s.ask.search = at
+    s.ask.court = court
+}
+
+fn is_answering(s: State) -> bool { s.ask_job is .Start { .. } || s.ask_job is .Running { .. } }
+
+/// True when a check found that an agent can't answer.
+fn is_out_of_reach(s: State, agent: Agent) -> bool {
+    let login = s.agents[s.agent(agent)].login
+    login is .Missing || login is .SignedOut
+}
+
+/// Sends what's typed in the panel. Only one answer is written at a time.
+fn send_question(mut s: State) {
+    let key = open_key(s) ?? return
+    let agent = s.preferences.active() ?? return
+    let question = s.ask.draft.value.trim().clone()
+    if question.is_empty() || is_answering(s) || is_out_of_reach(s, agent) { return }
+    let at = s.chat(key.0, key.1) ?? s.chats.len()
+    if at == s.chats.len() { s.chats.push(Chat { court: key.0, number: key.1 }) }
+    s.chats[at].turns.push(Turn { question: move question, agent })
+    s.ask.draft.set("")
+    s.ask_job = .Start { chat: at }
+}
+
+fn heard(mut s: State, move news: Heard) {
+    let chat = match s.ask_job { .Running { chat: a } => a, .Start { chat: b } => b, _ => return }
+    let last = s.chats[chat].turns.len() - 1
+    match move news {
+        .Text { more } => s.chats[chat].turns[last].answer.push(more)
+        .Done => {
+            if s.chats[chat].turns[last].answer.trim().is_empty() { s.chats[chat].turns[last].problem = "No answer" }
+            s.ask_job = .Idle
+        }
+        .Failed { why } => {
+            s.chats[chat].turns[last].problem = if why.is_empty() { "${s.chats[chat].turns[last].agent.label()} didn't answer" } else { move why }
+            s.ask_job = .Idle
+            // It may have been signed out.
+            s.check_agents = true
+        }
+    }
+}
+
+fn stop_answer(mut s: State) {
+    let chat = match s.ask_job { .Running { chat: a } => a, .Start { chat: b } => b, _ => return }
+    let last = s.chats[chat].turns.len() - 1
+    s.chats[chat].turns[last].problem = "Stopped"
+    s.ask_job = .Stop
+}
