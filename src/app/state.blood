@@ -107,9 +107,37 @@ pub struct Drag {
 @derive(Copy, Eq)
 pub enum About { Case { search: u64, court: u64 }, Client { client: u64 } }
 
-/// Questions asked about one case, or about one client, whose id is then `client`. They last until
-/// the app closes.
-pub struct Chat { pub client: u64 = 0, pub court: str = "", pub number: str = "", pub turns: Vec<Turn> = [] }
+/// Everything asked about one client and their cases, or about a case that isn't saved, when
+/// `client` is 0. They're all kept on disk.
+@derive(std.Json)
+pub struct Chat {
+    pub client: u64 = 0
+    pub court: str = ""
+    pub number: str = ""
+    pub turns: Vec<Turn> = []
+    /// True when the last answer came while the chat was closed.
+    pub unseen: bool = false
+}
+
+/// What the agent is doing about a question, in order.
+@derive(Copy, Eq)
+pub enum AskStep { Starting, Reading, Thinking, Writing }
+
+/// How far a question has come. The times are those of `State.now`.
+pub struct Progress {
+    pub step: AskStep = .Starting
+    /// The files to read, how many have been, and the one being read.
+    pub files: u64 = 0
+    pub read: u64 = 0
+    pub file: str = ""
+    /// When it was asked, or 0 before the main loop has seen it.
+    pub began: u64 = 0
+    /// When the agent last showed that it's at work, and when the main loop last looked.
+    pub heard: u64 = 0
+    pub looked: u64 = 0
+    /// The connection is being made again, until this time or the next sign of work.
+    pub retrying: u64 = 0
+}
 
 /// The chat that floats over the page.
 pub struct AskPanel {
@@ -118,6 +146,8 @@ pub struct AskPanel {
     pub draft: ui.TextField = ui.TextField {}
     /// True while the list of models is open.
     pub models: bool = false
+    /// True while the chat asks whether to delete it.
+    pub deleting: bool = false
 }
 
 /// The client's file that's open, if `name` isn't empty.
@@ -266,12 +296,14 @@ pub struct State {
     pub recheck: u64 = 0
     pub visit: Option<Visit> = .None
     pub chats: Vec<Chat> = []
+    pub chats_changed: bool = false
     pub ask: AskPanel = AskPanel {}
     pub ask_job: AskJob = .Idle
     /// What the question being answered is about.
     pub asked: About = .Client { client: 0 }
-    /// The ticks a question has waited for its papers to be read.
-    pub ask_wait: u64 = 0
+    pub progress: Progress = Progress {}
+    /// The milliseconds the app has been open.
+    pub now: u64 = 0
     pub file: FilePage = FilePage {}
     pub files: FileFilter = FileFilter {}
     pub phone: PhonePanel = PhonePanel {}
@@ -314,16 +346,15 @@ pub fn State.is_reading(s: State, search: u64, court: u64) -> bool {
 /// True while there's a case or a client on screen to ask about.
 pub fn State.can_ask(s: State) -> bool { !s.settings && subject(s).is_some() }
 
-/// True while the chat is on screen. It stays open from a client's case to the client, and closes
-/// out of sight on any other page.
+/// True while the chat is on screen. It stays open between a client and their cases, and closes out
+/// of sight on any other page.
 pub fn State.is_chatting(s: State) -> bool {
     if s.settings || !s.ask.on { return false }
     let about = subject(s) ?? return false
-    about == s.ask.about || (about is .Client { client } && s.is_asking_client(client))
+    if about == s.ask.about { return true }
+    let client = s.client_of(about) ?? return false
+    s.client_of(s.ask.about) == .Some(client)
 }
-
-/// True while the chat is about this client or one of their cases.
-pub fn State.is_asking_client(s: State, client: u64) -> bool { s.ask.on && s.client_of(s.ask.about) == .Some(client) }
 
 /// The id of the client a question is about.
 pub fn State.client_of(s: State, about: About) -> Option<u64> {
@@ -336,8 +367,9 @@ pub fn State.client_of(s: State, about: About) -> Option<u64> {
     }
 }
 
-/// An empty chat with the same subject.
+/// An empty chat with the same subject. A saved case shares its client's.
 fn State.chat_about(s: State, about: About) -> Chat {
+    if s.client_of(about) is .Some(client) { return Chat { client } }
     match about {
         .Client { client } => Chat { client }
         .Case { search, court } => Chat { court: s.courts[court].key(), number: s.searches[search].number.clone() }
@@ -345,12 +377,19 @@ fn State.chat_about(s: State, about: About) -> Chat {
 }
 
 /// The questions asked so far about the panel's subject, as an index into `chats`.
-pub fn State.chat(s: State) -> Option<u64> {
-    let same = s.chat_about(s.ask.about)
+pub fn State.chat(s: State) -> Option<u64> { s.chat_on(s.ask.about) }
+
+pub fn State.chat_on(s: State, about: About) -> Option<u64> {
+    let same = s.chat_about(about)
     for i in 0..s.chats.len() {
         if s.chats[i].client == same.client && s.chats[i].court == same.court && s.chats[i].number == same.number { return .Some(i) }
     }
     .None
+}
+
+/// The chat whose question is being answered.
+pub fn State.answering(s: State) -> Option<u64> {
+    match s.ask_job { .Start { chat: a } => .Some(a), .Running { chat: b } => .Some(b), _ => .None }
 }
 
 pub fn State.agent(s: State, agent: Agent) -> u64 {

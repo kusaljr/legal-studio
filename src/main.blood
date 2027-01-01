@@ -34,7 +34,9 @@ pub fn main() -> u8 {
         let Loaded { book, trouble } = store.load()
         s.book = move book
         s.trouble = move trouble
+        s.chats = store.load_chats(s.book)
         s.preferences = store.load_preferences()
+        let clock = std.time.Timer.start()
         let lookup = Lookup.idle()
         defer lookup.close()
         let folder = try { std.r#test.TempDir.with_prefix("legal-blood-")? } catch { std.sys.IoError { .. } => return 3 }
@@ -82,6 +84,7 @@ pub fn main() -> u8 {
                 greeted = r.send(mut s, Win.Main, .Home, on)
             }
             s.today = today()
+            s.now = clock.elapsed_ms()
             for msg in move work(mut s, mut lookup) { let _ = r.send(mut s, Win.Main, move msg, on) }
             if read_work(mut s, mut clerk, store) is .Some(news) {
                 let msg = Msg.Read { news: news.clone() }
@@ -105,6 +108,7 @@ pub fn main() -> u8 {
             chore_work(mut s, store, r.window_handle(Win.Main), inbox)
             for msg in move arrival_work(mut s, store, inbox) { let _ = r.send(mut s, Win.Main, move msg, on) }
             for msg in move store_work(mut s, store) { let _ = r.send(mut s, Win.Main, move msg, on) }
+            chats_work(mut s, store)
             let code = s.phone.on && !s.phone.drawn && !s.phone.address.is_empty()
             if code || !s.missing_thumbs().is_empty() {
                 let drawn = true
@@ -121,7 +125,9 @@ pub fn main() -> u8 {
             place_page(s, store, r.window_handle(Win.Main), r.window(Win.Main) ?? ui.WindowInfo {})
         }
         PageHost.save()
+        stop_answer(mut s)
         let _ = store_work(mut s, store, true)
+        chats_work(mut s, store)
         0
     }
 }

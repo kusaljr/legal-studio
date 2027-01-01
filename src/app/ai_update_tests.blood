@@ -106,3 +106,128 @@ test "the suggested questions fit what's on screen" {
     assert s.ask.draft.value == "Write a lease agreement"
     assert s.chats.is_empty()
 }
+
+fn ask(mut s: State, question: str) {
+    s.ask.draft.set(question)
+    send(mut s, .SendQuestion)
+}
+
+fn answer(mut s: State, text: str) {
+    send(mut s, .Heard { news: .Text { more: text.clone() } })
+    send(mut s, .Heard { news: .Done })
+}
+
+test "what the agent is doing is followed" {
+    let s = with_open_case()
+    send(mut s, .SwitchAgent { agent: .Claude })
+    send(mut s, .OpenAsk)
+    ask(mut s, "when?")
+    assert s.progress.step is .Starting
+    assert elapsed(s) == "0:00"
+    assert s.chats_changed && s.chats[0].turns[0].pending && s.chats[0].turns[0].case == "079-CP-0123"
+    s.progress = Progress { step: .Thinking, began: 1000, heard: 1000 }
+    s.now = 126500
+    assert elapsed(s) == "2:05"
+    send(mut s, .Heard { news: .Retrying { within: 5000 } })
+    assert s.progress.retrying == 131500
+    send(mut s, .Heard { news: .Thinking })
+    assert s.progress.retrying == 0 && s.progress.heard == 126500 && s.progress.step is .Thinking
+    send(mut s, .CloseAsk)
+    assert bubble(s) is .Working
+    answer(mut s, "In 2080.")
+    assert s.progress.step is .Writing
+    assert bubble(s) is .Ready && !s.chats[0].turns[0].pending
+    send(mut s, .OpenAsk)
+    assert !s.chats[0].unseen
+    send(mut s, .CloseAsk)
+    assert bubble(s) is .Ask
+}
+
+test "a case's chat becomes its client's, and stays with them" {
+    let s = with_open_case()
+    send(mut s, .SwitchAgent { agent: .Claude })
+    send(mut s, .OpenAsk)
+    ask(mut s, "one")
+    send(mut s, .SaveCase)
+    assert s.chats.len() == 1 && s.chats[0].client == 1 && s.chats[0].number.is_empty()
+    assert s.is_chatting() && s.chat() == Option.Some(0u64)
+    answer(mut s, "1")
+    send(mut s, .OpenClient { client: 1 })
+    assert s.is_chatting() && s.ask.about == About.Client { client: 1 }
+    ask(mut s, "two")
+    answer(mut s, "2")
+    assert s.chats[0].turns.len() == 2 && s.chats[0].turns[1].case.is_empty()
+
+    // Without the case the client it brought is gone, and their chat goes back to the case.
+    s.book.clients[0].auto = true
+    send(mut s, .RemoveCase { court: s.courts[1].key(), number: "079-CP-0123" })
+    assert s.book.clients.is_empty()
+    assert s.chats[0].client == 0 && s.chats[0].number == "079-CP-0123"
+}
+
+test "chats that come together keep the one being answered last" {
+    for running_case in [true, false] {
+        let s = State.new()
+        let id = s.book.add("राम")
+        s.chats = [
+            Chat { court: s.courts[1].key(), number: "079-CP-0123", turns: [Turn { question: "case", agent: .Claude }] }
+            Chat { client: id, turns: [Turn { question: "client", agent: .Claude }] }
+        ]
+        s.ask_job = .Running { chat: if running_case { 0 } else { 1 } }
+        s.book.save_case(saved("079-CP-0123", a_case("राम", "श्याम")))
+        s.book.clients[0].cases[0].court = s.courts[1].key()
+        touch(mut s)
+        assert s.chats.len() == 1 && s.chats[0].client == id && s.chats[0].turns.len() == 2
+        assert s.ask_job == AskJob.Running { chat: 0 }
+        assert s.chats[0].turns[1].question == if running_case { "case" } else { "client" }
+    }
+}
+
+test "another agent carries on with a question that failed" {
+    let s = with_open_case()
+    send(mut s, .SwitchAgent { agent: .Codex })
+    send(mut s, .SwitchAgent { agent: .Claude })
+    send(mut s, .OpenAsk)
+    ask(mut s, "one")
+    answer(mut s, "1")
+    send(mut s, .TryAgain { agent: .Codex })
+    assert s.ask_job is .Idle
+    ask(mut s, "two")
+    send(mut s, .Heard { news: .Text { more: "ha" } })
+    send(mut s, .Heard { news: .Failed { why: "API Error: Unable to connect to API" } })
+    assert s.chats[0].turns[1].problem == "Couldn't reach Claude Code. Check the internet connection."
+    assert other_agents(s, .Claude) == [Agent.Codex]
+    s.preferences_changed = false
+    send(mut s, .TryAgain { agent: .Codex })
+    assert s.ask_job == AskJob.Start { chat: 0 }
+    assert s.chats[0].turns.len() == 2
+    let t = s.chats[0].turns[1]
+    assert t.question == "two" && t.agent is .Codex && t.answer.is_empty() && t.problem.is_empty() && t.pending
+    assert s.preferences.active() == Option.Some(Agent.Codex) && s.preferences_changed
+    send(mut s, .Checked { state: AgentState { agent: .Claude, login: .SignedOut } })
+    assert other_agents(s, .Codex).is_empty()
+    assert problem_text(.Codex, "You've hit your usage limit") == "You've hit your usage limit"
+}
+
+test "a chat is deleted on its own or with its client" {
+    let s = with_open_case()
+    send(mut s, .SwitchAgent { agent: .Claude })
+    send(mut s, .SaveCase)
+    let other = s.book.add("Other")
+    s.chats = [Chat { client: other, turns: [Turn { question: "x", agent: .Claude }] }]
+    send(mut s, .OpenAsk)
+    ask(mut s, "one")
+    assert s.ask_job == AskJob.Start { chat: 1 }
+    send(mut s, .OpenClient { client: other })
+    send(mut s, .DeleteClient)
+    assert s.chats.len() == 1 && s.ask_job == AskJob.Start { chat: 0 }
+    send(mut s, .OpenClient { client: 1 })
+    send(mut s, .OpenAsk)
+    send(mut s, .AskDeleteChat { sure: true })
+    assert s.ask.deleting
+    send(mut s, .DeleteChat)
+    assert s.chats.is_empty() && s.ask_job is .Stop && !s.ask.deleting && s.is_chatting()
+    send(mut s, .Heard { news: .Text { more: "late" } })
+    send(mut s, .Drafted { client: 1, name: "A.html", day: "", chat: 3, turn: 9 })
+    assert s.book.clients[s.book.at(1) ?? 0].files.len() == 1
+}

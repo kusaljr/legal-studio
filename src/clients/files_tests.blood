@@ -126,7 +126,7 @@ test "a document asked for about a case is filed with its client and opened" {
     assert drafts == 1
     send(mut s, .Drafted { client: 1, name: "Appeal.html", day: "2027-01-01", chat: 0, turn: 0 })
     assert s.open_file() == Option.Some((1u64, "Appeal.html"))
-    assert s.is_asking_client(1)
+    assert s.client_of(s.ask.about) == Option.Some(1u64)
     assert s.chat() == Option.Some(0u64)
     send(mut s, .Renamed { client: 1, from: "Appeal.html", to: "B.html" })
     assert s.chats[0].turns[0].file == "B.html"
@@ -136,7 +136,7 @@ test "a document doesn't take over a page the lawyer has moved on to" {
     let s = with_files()
     send(mut s, .SwitchAgent { agent: .Claude })
     send(mut s, .OpenAsk)
-    assert s.is_asking_client(1)
+    assert s.client_of(s.ask.about) == Option.Some(1u64)
     s.ask.draft.set("write a lease")
     send(mut s, .SendQuestion)
     send(mut s, .Heard { news: .Text { more: "<document title=\"Lease\">a</document>" } })

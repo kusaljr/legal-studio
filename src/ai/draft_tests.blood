@@ -44,3 +44,11 @@ test "what an agent writes can't add anything to the page but text" {
     assert page.contains("<mark>[&lt;img src=x&gt;]</mark> &amp; <u>u</u> ______ **</p>")
     assert page.contains("default-src 'none'")
 }
+
+test "the end of a document shows while it's written" {
+    assert latest_lines("").is_empty()
+    assert latest_lines("# शीर्षक\n\n---\n**१.** एक\n| a | b |\n|---|---|\n(क) [[मिति]]\n> सही") == ["१. एक", "a   b", "(क) [मिति]", "सही"]
+    let long = latest_lines("first\n${"क".repeat(1000)}")
+    assert long.len() == 1
+    assert long[0].starts_with("…क") && long[0].len() <= MOST_LATEST + 3
+}

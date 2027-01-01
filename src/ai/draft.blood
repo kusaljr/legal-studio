@@ -27,6 +27,39 @@ pub fn split_answer(answer: str) -> Written {
     Written { said, has_document: true, title: attribute(tag, "title"), court: attribute(tag, "paper") == "court", body: answer[open + 1..end].trim().clone() }
 }
 
+/// The last lines of a document that's still being written, without their marks.
+pub fn latest_lines(body: str) -> Vec<str> {
+    let lines = body.split("\n")
+    let out: Vec<str> = []
+    let room = MOST_LATEST
+    let i = lines.len()
+    while i > 0 && out.len() < 4 && room > 0 {
+        i -= 1
+        let line = unmarked(lines[i])
+        if line.is_empty() { continue }
+        if line.len() > room {
+            let from = line.len() - room
+            while from < line.len() && line.byte(from) >= 0x80 && line.byte(from) < 0xC0 { from += 1 }
+            line = "…${line[from..line.len()]}"
+            room = 0
+        } else { room -= line.len() }
+        out.insert(0, line) ?? ()
+    }
+    out
+}
+
+/// In bytes, of which a Devanagari letter takes three.
+const MOST_LATEST: u64 = 600
+
+fn unmarked(line: str) -> str {
+    let out = line.trim().clone()
+    if out == "---" || is_ruler(out) { return "" }
+    for mark in ["## ", "# ", "^ ", "> ", "~ "] {
+        if out.starts_with(mark) { out = out[mark.len()..out.len()].clone(); break }
+    }
+    out.replace("**", "").replace("[[", "[").replace("]]", "]").replace("||", " ").replace("|", " ").trim().clone()
+}
+
 /// An answer that's still arriving may stop in the middle of the tag.
 fn without_start(answer: str) -> str {
     for n in 1..DOCUMENT.len() {

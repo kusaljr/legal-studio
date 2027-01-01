@@ -14,7 +14,8 @@ const CHAT_PAD: f32 = 18.0
 const CHAT_EDGE: f32 = 20.0
 const CHAT_ROUND: f32 = 16.0
 
-const BUBBLE_W: f32 = 112.0
+const CHAT_TEXT_W: f32 = CHAT_W - CHAT_PAD * 2.0 - 10.0
+
 const BUBBLE_H: f32 = 46.0
 
 /// What the pages leave free at their end, so the button never hides the last line.
@@ -23,7 +24,7 @@ const UNDER_CHAT: f32 = 90.0
 /// Where the chat or its button is in a window of this size, in points from its top left. It's
 /// only as tall as the suggestions until something has been asked.
 fn chat_rect(s: State, window_w: f32, window_h: f32) -> ui.Rect {
-    let w = BUBBLE_W
+    let w = bubble_w(s)
     let h = BUBBLE_H
     if s.is_chatting() {
         w = CHAT_W
@@ -33,7 +34,7 @@ fn chat_rect(s: State, window_w: f32, window_h: f32) -> ui.Rect {
 }
 
 fn empty_h(s: State) -> f32 {
-    let login = if s.preferences.active() is .Some(agent) && is_out_of_reach(s, agent) { CHAT_LOGIN } else { 0.0 }
+    let login = if notice(s).is_empty() { 0.0 } else { CHAT_LOGIN }
     CHAT_HEAD + 12.0 + (SUGGESTION_H + SUGGESTION_GAP) * suggestions(s).len().to_f32() - SUGGESTION_GAP + login + CHAT_LINE
 }
 
@@ -46,20 +47,38 @@ fn chat_layer(s: State, mut v: ui.View<Msg>) {
         v.spacer("above", .Fill, .Fixed { pt: at.y })
         v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: at.h } }) { mut v =>
             v.spacer("before", .Fixed { pt: at.x }, .Fill)
-            if s.is_chatting() { chat(s, at.h, mut v) } else { chat_button(mut v) }
+            if s.is_chatting() { chat(s, at.h, mut v) } else { chat_button(s, mut v) }
         }
     }
 }
 
-fn chat_button(mut v: ui.View<Msg>) {
+/// What the chat of this page is at while it's closed.
+@derive(Copy, Eq)
+enum Bubble { Ask, Working, Ready, Failed }
+
+fn bubble(s: State) -> Bubble {
+    let at = s.chat_on(subject(s) ?? return .Ask) ?? return .Ask
+    if s.answering() == .Some(at) { return .Working }
+    if !s.chats[at].unseen || s.chats[at].turns.is_empty() { return .Ask }
+    if s.chats[at].turns[s.chats[at].turns.len() - 1].problem.is_empty() { .Ready } else { .Failed }
+}
+
+fn bubble_w(s: State) -> f32 { match bubble(s) { .Ask => 112.0, .Working => 178.0, .Ready => 156.0, .Failed => 136.0 } }
+
+fn chat_button(s: State, mut v: ui.View<Msg>) {
+    let now = bubble(s)
+    let w = bubble_w(s)
     let lift = v.style(ui.Style { overlay: true, bg: .Some(rgb(CLOTH)), radius: BUBBLE_H / 2.0, shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: 0.24 })
-    v.stack("button", ui.Box { w: .Fixed { pt: BUBBLE_W }, h: .Fill, style: lift }) { mut v =>
+    v.stack("button", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: lift }) { mut v =>
         let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(CLOTH)), hover_bg: .Some(rgb(CLOTH_DARK)), pressed_bg: .Some(rgb(CLOTH_DARKER)), radius: BUBBLE_H / 2.0 })
         v.button_box("go", "Ask AI", .Fill, .Fill, hit, .OpenAsk)
         v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
-            v.system_symbol("icon", "sparkles", 19.0, 15.0, ui.FACE_MEDIUM, .Color { color: rgb(0xFFFFFF) })
-            write(mut v, "text", "Ask AI", 14.5, ui.FACE_SEMIBOLD, 0xFFFFFF)
+            if now is .Working { ui.kit.spinner(mut v, "busy", 16.0, rgb(0xFFFFFF)) } else {
+                let symbol = match now { .Ready => "checkmark.circle.fill", .Failed => "exclamationmark.circle.fill", _ => "sparkles" }
+                v.system_symbol("icon", symbol, 19.0, 15.0, ui.FACE_MEDIUM, .Color { color: rgb(0xFFFFFF) })
+            }
+            write(mut v, "text", match now { .Ask => "Ask AI", .Working => "Working  ${elapsed(s)}", .Ready => "Answer ready", .Failed => "No answer" }, 14.5, ui.FACE_SEMIBOLD, 0xFFFFFF)
         }
     }
 }
@@ -74,8 +93,17 @@ fn chat(s: State, h: f32, mut v: ui.View<Msg>) {
         v.key(.Escape, ui.Mods {}, .CloseAsk)
         let ends = v.style(ui.Style { pad: ui.Insets { left: CHAT_PAD, top: 0.0, right: 10.0, bottom: 0.0 } })
         v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_HEAD - 1.0 }, gap: 4.0, align: .Center, style: ends }) { mut v =>
-            one_line(mut v, "about", chat_name(s), 15.5, ui.FACE_SEMIBOLD, INK, 24.0)
-            icon_button(mut v, "close", "xmark", "Close", .CloseAsk, MUTED, 13.0)
+            if s.ask.deleting {
+                one_line(mut v, "about", "Delete this chat?", 15.5, ui.FACE_SEMIBOLD, INK, 24.0)
+                outline_button(mut v, "keep", "Cancel", .AskDeleteChat { sure: false })
+                v.spacer("between", .Fixed { pt: 4.0 }, .Fill)
+                outline_button(mut v, "delete", "Delete", .DeleteChat)
+                v.spacer("end", .Fixed { pt: 4.0 }, .Fill)
+            } else {
+                one_line(mut v, "about", about_name(s, s.ask.about), 15.5, ui.FACE_SEMIBOLD, INK, 24.0)
+                if s.chat().is_some() { icon_button(mut v, "delete", "trash", "Delete chat", .AskDeleteChat { sure: true }, MUTED, 13.0) }
+                icon_button(mut v, "close", "xmark", "Close", .CloseAsk, MUTED, 13.0)
+            }
         }
         rule(mut v, "rule")
         if s.chat() is .Some(at) { chat_turns(s, at, mut v) } else {
@@ -85,11 +113,18 @@ fn chat(s: State, h: f32, mut v: ui.View<Msg>) {
                 for i in 0..all.len() { v.col_ix(i, ui.Box { w: .Fill }) { mut v => suggestion(all[i], mut v) } }
             }
         }
-        if is_out_of_reach(s, agent) {
+        let said = notice(s)
+        if !said.is_empty() {
             let inset = v.style(ui.Style { pad: ui.Insets { left: CHAT_PAD, top: 8.0, right: 14.0, bottom: 0.0 } })
             v.row("login", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_LOGIN }, gap: 12.0, align: .Center, style: inset }) { mut v =>
-                one_line(mut v, "text", "${agent.label()} is ${if s.agents[s.agent(agent)].login is .Missing { "not installed" } else { "signed out" }}", 13.5, ui.FACE_REGULAR, RED, 21.0)
-                outline_button(mut v, "settings", "Settings", .ShowTab { tab: .Ai })
+                if is_out_of_reach(s, agent) {
+                    one_line(mut v, "text", said, 13.5, ui.FACE_REGULAR, RED, 21.0)
+                    outline_button(mut v, "settings", "Settings", .ShowTab { tab: .Ai })
+                } else {
+                    ui.kit.spinner(mut v, "busy", 14.0, rgb(CLOTH))
+                    one_line(mut v, "text", said, 13.5, ui.FACE_REGULAR, MUTED, 21.0)
+                    write(mut v, "time", elapsed(s), 13.5, ui.FACE_REGULAR, MUTED)
+                }
             }
         }
         let line = v.style(ui.Style { pad: ui.Insets.all(12.0) })
@@ -97,12 +132,26 @@ fn chat(s: State, h: f32, mut v: ui.View<Msg>) {
     }
 }
 
-/// The client or the case the chat is about.
-fn chat_name(s: State) -> str {
-    match s.ask.about {
-        .Client { client } => if s.book.at(client) is .Some(at) { shown_name(s.book.clients[at]) } else { "" }
-        .Case { search, .. } => s.searches[search].number.clone()
+/// Why nothing can be asked in this chat right now, or `""`.
+fn notice(s: State) -> str {
+    if s.preferences.active() is .Some(agent) && is_out_of_reach(s, agent) {
+        return "${agent.label()} is ${if s.agents[s.agent(agent)].login is .Missing { "not installed" } else { "signed out" }}"
     }
+    let busy = s.answering() ?? return ""
+    if s.chat() == .Some(busy) { "" } else { "Answering about ${about_name(s, s.asked)}" }
+}
+
+/// The client or the case a chat is about. A saved case goes by its client.
+fn about_name(s: State, about: About) -> str {
+    if s.client_of(about) is .Some(client) { return if s.book.at(client) is .Some(at) { shown_name(s.book.clients[at]) } else { "" } }
+    if about is .Case { search, .. } { s.searches[search].number.clone() } else { "" }
+}
+
+/// How long the question has been worked on, such as `2:05`.
+fn elapsed(s: State) -> str {
+    if s.progress.began == 0 || s.now < s.progress.began { return "0:00" }
+    let all = (s.now - s.progress.began) / 1000
+    "${all / 60}:${if all % 60 < 10 { "0" } else { "" }}${all % 60}"
 }
 
 /// The last question stays at the top with its answer under it, and the earlier ones follow. Each
@@ -114,9 +163,12 @@ fn chat_turns(s: State, at: u64, mut v: ui.View<Msg>) {
         let inset = v.style(ui.Style { pad: ui.Insets.xy(CHAT_PAD, 0.0) })
         for k in 0..n {
             let i = n - 1 - k
-            let writing = k == 0 && (s.ask_job == .Running { chat: at } || s.ask_job == .Start { chat: at })
-            // The widest text there's room for on one line.
-            v.col_ix(i, ui.Box { w: .Fill, gap: 8.0, style: inset }) { mut v => turn(s, s.chats[at].turns[i], writing, CHAT_W - CHAT_PAD * 2.0 - 10.0, mut v) }
+            let writing = k == 0 && s.answering() == .Some(at)
+            v.col_ix(i, ui.Box { w: .Fill, gap: 8.0, style: inset }) { mut v =>
+                turn(s, s.chats[at].turns[i], writing, CHAT_TEXT_W, mut v)
+                if k == 0 && !writing && !s.chats[at].turns[i].problem.is_empty() { ways_on(s, s.chats[at].turns[i].agent, mut v) }
+                gap(mut v, "after", 18.0)
+            }
         }
     }
     rule(mut v, "under")
@@ -155,14 +207,17 @@ fn ask_box(s: State, agent: Agent, mut v: ui.View<Msg>) {
         v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }) { mut v =>
             model_pill(s, agent, mut v)
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
-            send_button(is_answering(s), mut v)
+            let here = is_answering(s) && s.answering() == s.chat()
+            send_button(here, is_answering(s) && !here, mut v)
         }
     }
 }
 
-fn send_button(busy: bool, mut v: ui.View<Msg>) {
+/// It stops the answer when this chat is `busy`, and does nothing while it `waits` for another's.
+fn send_button(busy: bool, waits: bool, mut v: ui.View<Msg>) {
     v.stack("send", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 } }) { mut v =>
-        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(CLOTH)), hover_bg: .Some(rgb(CLOTH_DARK)), pressed_bg: .Some(rgb(CLOTH_DARKER)), radius: 17.0 })
+        let (back, over, down) = if waits { (0xC9C9D0u32, 0xC9C9D0u32, 0xC9C9D0u32) } else { (CLOTH, CLOTH_DARK, CLOTH_DARKER) }
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(back)), hover_bg: .Some(rgb(over)), pressed_bg: .Some(rgb(down)), radius: 17.0 })
         v.button_box("go", if busy { "Stop" } else { "Ask" }, .Fill, .Fill, hit, if busy { .StopAnswer } else { .SendQuestion })
         v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
@@ -286,8 +341,75 @@ fn agent_models(s: State, agent: Agent, here: bool, mut v: ui.View<Msg>) {
     }
 }
 
+/// What can be done about a question that got no answer, or not all of one.
+fn ways_on(s: State, agent: Agent, mut v: ui.View<Msg>) {
+    let others = other_agents(s, agent)
+    let again = s.preferences.is_on(agent) && !is_out_of_reach(s, agent)
+    v.col("ways", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        if again { way_button("arrow.clockwise", "Try again", agent, mut v) }
+        for other in others { way_button("arrow.right", "Continue with ${other.label()}", other, mut v) }
+    }
+}
+
+fn way_button(symbol: str, label: str, agent: Agent, mut v: ui.View<Msg>) { symbol_button(mut v, agent.command(), symbol, label, CLOTH, CHAT_TEXT_W, .TryAgain { agent }) }
+
+/// After this long the step says that it's still going, in milliseconds.
+const LONG_STEP: u64 = 60000
+
+const STEP_H: f32 = 30.0
+
+@derive(Copy, Eq)
+enum StepState { Done, Now, Next }
+
+/// What the agent has done about the question, what it's doing, and what's next.
+fn ask_steps(s: State, agent: Agent, document: bool, mut v: ui.View<Msg>) {
+    let p = s.progress
+    let back = v.style(ui.Style { bg: .Some(rgb(SIDE)), border: .Some(rgb(LINE)), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(14.0, 8.0) })
+    v.col("steps", ui.Box { w: .Fill, style: back }) { mut v =>
+        let now = p.step
+        if p.files > 0 || now is .Starting | .Reading {
+            let reading = now is .Starting | .Reading
+            let files = if p.files == 1 { "1 file" } else { "${p.files} files" }
+            let text = if now is .Starting { "Starting" } else if !reading { "Read $files" } else if p.files < 2 { "Reading the file" } else { "Reading $files, ${p.read} done" }
+            ask_step(s, "read", text, if reading { .Now } else { .Done }, mut v)
+            if reading && !p.file.is_empty() {
+                let inset = v.style(ui.Style { pad: ui.Insets { left: 28.0, top: 0.0, right: 0.0, bottom: 4.0 } })
+                v.row("file", ui.Box { w: .Fill, style: inset }) { mut v => one_line(mut v, "name", p.file, 13.0, ui.FACE_REGULAR, MUTED, 20.0) }
+            }
+        }
+        let thinking: StepState = match now { .Thinking => .Now, .Writing => .Done, _ => .Next }
+        // Codex sends its whole answer at once, so there's no telling when it starts on it.
+        let whole = agent is .Codex
+        let doing = if whole { "hinking and writing" } else { "hinking" }
+        let long = thinking is .Now && s.now > p.began + LONG_STEP
+        ask_step(s, "think", if thinking is .Now && s.now < p.retrying { "Reconnecting to ${agent.label()}" } else if long { "Still t$doing" } else { "T$doing" }, thinking, mut v)
+        if !whole { ask_step(s, "write", if document { "Writing the document" } else { "Writing the answer" }, if now is .Writing { .Now } else { .Next }, mut v) }
+    }
+}
+
+fn ask_step(s: State, key: str, text: str, state: StepState, mut v: ui.View<Msg>) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: STEP_H }, gap: 10.0, align: .Center }) { mut v =>
+        v.col("mark", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            match state {
+                .Done => v.system_symbol("done", "checkmark.circle.fill", 18.0, 15.0, ui.FACE_MEDIUM, .Color { color: rgb(GREEN) })
+                .Now => ui.kit.spinner(mut v, "busy", 16.0, rgb(CLOTH))
+                .Next => v.system_symbol("next", "circle", 18.0, 14.0, ui.FACE_REGULAR, .Color { color: rgb(0xC9C9D0) })
+            }
+        }
+        one_line(mut v, "text", text, 14.5, if state is .Now { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, match state { .Done => MUTED, .Now => INK, .Next => FAINT }, 22.0)
+        if state is .Now { write(mut v, "time", elapsed(s), 14.5, ui.FACE_REGULAR, MUTED) }
+    }
+}
+
 fn turn(s: State, t: Turn, writing: bool, room: f32, mut v: ui.View<Msg>) {
     let w = split_answer(t.answer)
+    if !t.case.is_empty() {
+        v.row("case", ui.Box { w: .Fill }) { mut v =>
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            write(mut v, "number", t.case, 12.5, ui.FACE_REGULAR, MUTED)
+        }
+    }
     let bubble = v.style(ui.Style { bg: .Some(rgb(WASH)), radius: 10.0, pad: ui.Insets.xy(14.0, 11.0) })
     v.row("asked", ui.Box { w: .Fill }) { mut v =>
         v.spacer("push", .Fill, .Fixed { pt: 1.0 })
@@ -298,13 +420,10 @@ fn turn(s: State, t: Turn, writing: bool, room: f32, mut v: ui.View<Msg>) {
     v.row("by", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }) { mut v =>
         agent_icon(s, mut v, t.agent, 18.0)
         write(mut v, "agent", t.agent.label(), 13.5, ui.FACE_SEMIBOLD, INK)
-        if writing {
-            ui.kit.spinner(mut v, "busy", 13.0, rgb(MUTED))
-            if s.ask_job is .Start { .. } { write(mut v, "doing", "Reading the files", 13.0, ui.FACE_REGULAR, MUTED) }
-        }
         v.spacer("push", .Fill, .Fixed { pt: 1.0 })
         if !writing && !w.said.is_empty() { icon_button(mut v, "copy", "doc.on.doc", "Copy answer", .Copy { text: w.said.trim().clone() }, MUTED, 12.0) }
     }
+    if writing { ask_steps(s, t.agent, w.has_document, mut v) }
     v.col("answer", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
         let lines = w.said.split("\n")
         for i in 0..lines.len() {
@@ -315,9 +434,19 @@ fn turn(s: State, t: Turn, writing: bool, room: f32, mut v: ui.View<Msg>) {
     if w.has_document && (writing || !t.file.is_empty()) {
         gap(mut v, "before-document", 4.0)
         document_card(s, t, w, writing, mut v)
+        if writing { latest(w, room, mut v) }
     }
     if !t.problem.is_empty() { write_long(mut v, "problem", t.problem, 13.5, RED, room) }
-    gap(mut v, "after", 18.0)
+}
+
+/// The end of a document that's being written, as it grows.
+fn latest(w: Written, room: f32, mut v: ui.View<Msg>) {
+    let lines = latest_lines(w.body)
+    if lines.is_empty() { return }
+    let inset = v.style(ui.Style { pad: ui.Insets.xy(12.0, 4.0) })
+    v.col("latest", ui.Box { w: .Fill, gap: 5.0, style: inset }) { mut v =>
+        for i in 0..lines.len() { v.col_ix(i, ui.Box { w: .Fill }) { mut v => write_long(mut v, "text", lines[i], 13.0, MUTED, room - 24.0) } }
+    }
 }
 
 /// The document an answer came with. It can be opened once it's all there.
@@ -333,7 +462,6 @@ fn document_card(s: State, t: Turn, w: Written, writing: bool, mut v: ui.View<Ms
             v.decorative()
             file_picture(s, t.client, if t.file.is_empty() { "draft.html" } else { t.file.clone() }, 50.0, 45.0, mut v)
             one_line(mut v, "name", if t.file.is_empty() { w.title } else { plain_name(t.file) }, 14.5, ui.FACE_SEMIBOLD, INK, 23.0)
-            if writing { write(mut v, "state", "Writing", 13.0, ui.FACE_REGULAR, MUTED) }
         }
     }
 }

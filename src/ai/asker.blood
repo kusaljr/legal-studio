@@ -5,6 +5,8 @@ namespace legal_blood
 /// A longer judgment is cut here. It's far more than any real one.
 const MOST_TEXT: u64 = 400000
 
+/// One question and its answer. All of them are kept on disk.
+@derive(std.Json)
 pub struct Turn {
     pub question: str
     pub agent: Agent
@@ -14,6 +16,10 @@ pub struct Turn {
     /// The document that came with the answer: whose it is, and its file's name.
     pub client: u64 = 0
     pub file: str = ""
+    /// The number of the case that was on screen, if one was.
+    pub case: str = ""
+    /// True until the answer is complete or given up on.
+    pub pending: bool = false
 }
 
 @derive(std.Json)
@@ -57,6 +63,10 @@ pub fn Agent.sees_pictures(a: Agent) -> bool { !(a is .Antigravity) }
 @derive(Eq)
 pub enum Heard {
     Text { more: str }
+    /// It's at work, with nothing to show yet.
+    Thinking
+    /// The connection broke. It tries again, and says more within this many milliseconds.
+    Retrying { within: u64 }
     Done
     Failed { why: str }
 }
@@ -94,8 +104,11 @@ pub fn prompt(q: Question) -> str {
     if !q.pictures.is_empty() { out.push("The pictures are attached in the order of their numbers.\n\n") }
     if q.case.is_some() && !has_judgment(q) { out.push("The full judgment of the case isn't available.\n\n") }
     if q.open is .Some(p) { out.push("The lawyer has this document open, and may have edited it. A change they ask for is a change to it: write the whole document again with the marks described above. A gap still to be filled in looks like <mark>[what goes there]</mark>.\n<open-document title=\"${quoted(p.name)}\">\n${p.text}\n</open-document>\n\n") }
-    for i in 0..q.turns.len() {
-        out.push("Lawyer: ${q.turns[i].question}\n\n")
+    let first = first_sent(q.turns)
+    if first > 0 { out.push("(The conversation began earlier. That part is left out.)\n\n") }
+    for i in first..q.turns.len() {
+        let about = if q.turns[i].case.is_empty() { "" } else { " (about case ${q.turns[i].case})" }
+        out.push("Lawyer$about: ${q.turns[i].question}\n\n")
         if q.turns[i].answer.is_empty() { continue }
         let w = split_answer(q.turns[i].answer)
         out.push("You: ${w.said}\n")
@@ -103,6 +116,21 @@ pub fn prompt(q: Question) -> str {
         out.push("\n")
     }
     out
+}
+
+/// The most of a long conversation that's sent along with a question.
+const MOST_TALK: u64 = 80000
+
+/// The first turn to send: as many of the latest ones as there's room for, and always the last.
+fn first_sent(turns: Vec<Turn>) -> u64 {
+    let size: u64 = 0
+    let first = turns.len()
+    while first > 0 {
+        size += turns[first - 1].question.len() + split_answer(turns[first - 1].answer).said.len()
+        if size > MOST_TALK && first < turns.len() { break }
+        first -= 1
+    }
+    first
 }
 
 fn quoted(name: str) -> str { name.replace("\"", "'") }
@@ -143,6 +171,9 @@ pub fn ask_args(agent: Agent, model: str, pictures: Vec<str>) -> Vec<str> {
     out
 }
 
+/// How long an agent gets to connect again, in milliseconds.
+const RETRY_TIME: u64 = 12000
+
 /// What one line of an agent's output says, if it's anything to show.
 pub fn hear(agent: Agent, line: str) -> Option<Heard> {
     let v = read_json(line)
@@ -150,13 +181,21 @@ pub fn hear(agent: Agent, line: str) -> Option<Heard> {
         .Claude => match json_text(v, ["type"]) {
             "stream_event" => {
                 let more = json_text(v, ["event", "delta", "text"])
-                if more.is_empty() { .None } else { .Some(.Text { more }) }
+                if !more.is_empty() { return .Some(.Text { more }) }
+                if json_text(v, ["event", "type"]) == "message_start" || json_text(v, ["event", "delta", "type"]) == "thinking_delta" { .Some(.Thinking) } else { .None }
+            }
+            "system" => match json_text(v, ["subtype"]) {
+                "api_retry" => .Some(.Retrying { within: (json_text(v, ["retry_delay_ms"]).parse_u64() ?? 0) + RETRY_TIME })
+                "thinking_tokens" => .Some(.Thinking)
+                _ => .None
             }
             "result" => if json_text(v, ["is_error"]) == "true" { .Some(.Failed { why: json_text(v, ["result"]) }) } else { .Some(.Done) }
             _ => .None
         }
         .Codex => match json_text(v, ["type"]) {
             "item.completed" => if json_text(v, ["item", "type"]) == "agent_message" { .Some(.Text { more: "${json_text(v, ["item", "text"])}\n" }) } else { .None }
+            "turn.started" => .Some(.Thinking)
+            "error" => if json_text(v, ["message"]).starts_with("Reconnecting") { .Some(.Retrying { within: RETRY_TIME }) } else { .None }
             "turn.completed" => .Some(.Done)
             "turn.failed" => .Some(.Failed { why: json_text(v, ["error", "message"]) })
             _ => .None
@@ -164,8 +203,9 @@ pub fn hear(agent: Agent, line: str) -> Option<Heard> {
         .Antigravity => match json_text(v, ["event"]) {
             "step_update" => {
                 let more = if json_text(v, ["step_update", "step_type"]) == "agent_response" { json_text(v, ["step_update", "text_delta"]) } else { "" }
-                if more.is_empty() { .None } else { .Some(.Text { more }) }
+                if more.is_empty() { .Some(.Thinking) } else { .Some(.Text { more }) }
             }
+            "init" => .Some(.Thinking)
             "result" => if json_text(v, ["result", "status"]) == "SUCCESS" { .Some(.Done) } else { .Some(.Failed { why: json_text(v, ["result", "error"]) }) }
             _ => .None
         }
@@ -229,7 +269,7 @@ pub fn Asker.poll(mut a: Asker) -> Vec<Heard> needs { std.sys.Process, std.sys.F
         from = i + 1
     }
     a.seen = from
-    for heard in out { if !(heard is .Text { .. }) { a.ended = true } }
+    for heard in out { if heard is .Done || heard is .Failed { .. } { a.ended = true } }
     if ended.is_some() && !a.ended {
         a.ended = true
         let said = std.sys.Fs.read_text(errors_file(a)) ?? ""

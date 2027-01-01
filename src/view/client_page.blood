@@ -170,7 +170,7 @@ fn details_layer(s: State, mut v: ui.View<Msg>) {
                         outline_button(mut v, "keep", "Cancel", .AskDelete { sure: false })
                         symbol_button(mut v, "delete", "trash", "Delete", RED, 120.0, .DeleteClient)
                     } else {
-                        if !is_unused(c) { symbol_button(mut v, "ask", "trash", "Delete client", MUTED, 160.0, .AskDelete { sure: true }) }
+                        if !is_unused(s, c) { symbol_button(mut v, "ask", "trash", "Delete client", MUTED, 160.0, .AskDelete { sure: true }) }
                         v.spacer("push", .Fill, .Fixed { pt: 1.0 })
                         main_button(mut v, "done", "Done", 96.0, .EditClient { on: false })
                     }

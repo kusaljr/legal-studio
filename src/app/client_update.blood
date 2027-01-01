@@ -9,7 +9,10 @@ const DRAG_START: f32 = 6.0
 pub struct Landing { pub stage: Stage, pub row: u64 }
 
 /// Has the clients written soon, and not for each of several quick changes.
-fn touch(mut s: State) { s.unsaved = 5 }
+fn touch(mut s: State) {
+    s.unsaved = 5
+    settle_chats(mut s)
+}
 
 fn open_client_page(mut s: State, id: u64) {
     let at = s.book.at(id) ?? return
@@ -25,16 +28,19 @@ fn open_client_page(mut s: State, id: u64) {
 }
 
 /// True for a client who was added but never filled in, who isn't kept.
-fn is_unused(c: Client) -> bool { c.name.is_empty() && c.is_blank() }
+fn is_unused(s: State, c: Client) -> bool {
+    for chat in s.chats { if chat.client == c.id { return false } }
+    c.name.is_empty() && c.is_blank()
+}
 
 /// Goes back to the board if the details of a new client were closed without filling in any.
 fn drop_blank_client(mut s: State) {
-    if s.open_client() is .Some(at) && is_unused(s.book.clients[at]) { leave_client(mut s) }
+    if s.open_client() is .Some(at) && is_unused(s, s.book.clients[at]) { leave_client(mut s) }
 }
 
 /// Closes the client's page.
 fn leave_client(mut s: State) {
-    if s.open_client() is .Some(at) && is_unused(s.book.clients[at]) {
+    if s.open_client() is .Some(at) && is_unused(s, s.book.clients[at]) {
         let _ = try s.book.clients.remove(at)
         touch(mut s)
     }
@@ -101,6 +107,8 @@ fn delete_client(mut s: State) {
     let gone = s.book.clients.remove(at) ?? return
     for saved in gone.cases { drop_file(mut s, saved.judgment) }
     if !gone.files.is_empty() { s.filings.push(.TrashAll { client: gone.id }) }
+    let i: u64 = 0
+    while i < s.chats.len() { if s.chats[i].client == gone.id { remove_chat(mut s, i) } else { i += 1 } }
     leave_client(mut s)
     touch(mut s)
 }
@@ -118,8 +126,22 @@ fn save_open_case(mut s: State) {
 }
 
 fn remove_case(mut s: State, court: str, number: str) {
+    let spot = s.book.spot(court, number) ?? return
+    let client = s.book.clients[spot.client].id
     let gone = s.book.take_case(court, number) ?? return
     drop_file(mut s, gone.judgment)
+    free_chat(mut s, client, court, number)
+    touch(mut s)
+}
+
+/// Gives the case on screen to a client, or to the party called `name`.
+fn give_open_case(mut s: State, client: u64, name: str) {
+    let (court, number) = open_key(s) ?? return
+    let spot = s.book.spot(court, number) ?? return
+    let before = s.book.clients[spot.client].id
+    s.choosing = false
+    if name.is_empty() { s.book.give_case(court, number, client) } else { s.book.give_case_to_party(court, number, name) }
+    free_chat(mut s, before, court, number)
     touch(mut s)
 }
 
@@ -200,7 +222,9 @@ fn renamed(mut s: State, client: u64, from: str, to: str) {
     for i in 0..s.thumbs.len() { if s.thumbs[i].client == client && s.thumbs[i].name == from { s.thumbs[i].name = to.clone() } }
     for i in 0..s.chats.len() {
         for k in 0..s.chats[i].turns.len() {
-            if s.chats[i].turns[k].client == client && s.chats[i].turns[k].file == from { s.chats[i].turns[k].file = to.clone() }
+            if s.chats[i].turns[k].client != client || s.chats[i].turns[k].file != from { continue }
+            s.chats[i].turns[k].file = to.clone()
+            s.chats_changed = true
         }
     }
     if s.client == .Some(client) && s.file.name == from {
@@ -215,6 +239,13 @@ fn trash_open_file(mut s: State) {
     let at = s.book.at(client) ?? return
     s.book.clients[at].files = s.book.clients[at].files.filter { f => f.name != name }
     s.file = FilePage {}
+    for i in 0..s.chats.len() {
+        for k in 0..s.chats[i].turns.len() {
+            if s.chats[i].turns[k].client != client || s.chats[i].turns[k].file != name { continue }
+            s.chats[i].turns[k].file = ""
+            s.chats_changed = true
+        }
+    }
     s.filings.push(.Trash { client, file: name })
     touch(mut s)
 }

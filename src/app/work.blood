@@ -176,6 +176,16 @@ fn preferences_work(mut s: State, store: Store) needs { std.sys.Fs } {
     if !store.write_preferences(s.preferences) { s.trouble = "Couldn't save the settings" }
 }
 
+/// Writes the chats when they've changed, after the clients they belong to.
+fn chats_work(mut s: State, store: Store) needs { std.sys.Fs } {
+    if !s.chats_changed || s.unsaved > 0 { return }
+    s.chats_changed = false
+    let failed = "Couldn't save the chats"
+    if store.write_chats(s.chats) {
+        if s.trouble == failed { s.trouble = "" }
+    } else if s.trouble.is_empty() { s.trouble = failed }
+}
+
 /// Checks the agents when asked to. Returns the messages to send back.
 fn check_work(mut s: State, mut checker: Checker) -> Vec<Msg> needs { std.sys.Process, std.sys.Clock } {
     let out: Vec<Msg> = []
@@ -288,14 +298,27 @@ fn sources(s: State, store: Store, client: Option<u64>, open: Option<(u64, str)>
     out
 }
 
-/// How many ticks a question waits for its papers: about 3 minutes, enough for a long scan.
-const MOST_WAIT: u64 = 2200
+/// How long a question waits for its papers, in milliseconds. It's enough for a long scan.
+const MOST_WAIT: u64 = 180000
 
-/// How many it waits for the text in a photo: about 5 seconds. macOS can take minutes the first time.
-const PHOTO_WAIT: u64 = 60
+/// How long it waits for the text in a photo. macOS can take minutes the first time.
+const PHOTO_WAIT: u64 = 5000
+
+/// How long an agent may show no sign of work before it's given up on, and how long finding it may
+/// take, in milliseconds.
+const MOST_SILENCE: u64 = 900000
+const MOST_START: u64 = 60000
 
 /// Carries a question to its agent and the answer back.
 fn ask_work(mut s: State, mut asker: Asker, checker: Checker, store: Store) -> Vec<Heard> needs { std.sys.Process, std.sys.Fs, PageHost } {
+    if s.progress.began == 0 {
+        s.progress.began = s.now
+        s.progress.heard = s.now
+    } else if s.now > s.progress.looked + 5000 {
+        // The Mac was asleep, which isn't the agent's silence.
+        s.progress.heard += s.now - s.progress.looked
+    }
+    s.progress.looked = s.now
     match s.ask_job {
         .Idle => []
         .Stop => {
@@ -303,25 +326,44 @@ fn ask_work(mut s: State, mut asker: Asker, checker: Checker, store: Store) -> V
             s.ask_job = .Idle
             []
         }
-        .Running { .. } => asker.poll()
+        .Running { chat } => {
+            let news = asker.poll()
+            if !news.is_empty() || s.now < s.progress.heard + MOST_SILENCE { return news }
+            asker.stop()
+            [.Failed { why: "${s.chats[chat].turns[s.chats[chat].turns.len() - 1].agent.label()} stopped answering" }]
+        }
         // The agents can only be found once the PATH is known.
-        .Start { .. } if checker.path.is_empty() => []
+        .Start { chat } if checker.path.is_empty() => {
+            if s.now > s.progress.began + MOST_START { return [.Failed { why: "${s.chats[chat].turns[s.chats[chat].turns.len() - 1].agent.label()} couldn't be started" }] }
+            if checker.is_done() { s.check_agents = true }
+            []
+        }
         .Start { chat } => {
             let client = s.client_of(s.asked)
             // The document on screen goes along whole, so that it can be changed.
             let open: Option<(u64, str)> = match s.open_file() { .Some(file) if client == .Some(file.0) && file_kind(file.1) is .Draft => .Some(file), _ => .None }
             let papers = sources(s, store, client, open)
             let agent = s.chats[chat].turns[s.chats[chat].turns.len() - 1].agent
+            let waited = s.now - s.progress.began
             let ready = true
+            s.progress.step = .Reading
+            s.progress.files = papers.len()
+            s.progress.read = 0
+            s.progress.file = ""
             for one in papers {
-                if is_read(one.path) { continue }
+                if is_read(one.path) {
+                    s.progress.read += 1
+                    continue
+                }
+                if s.progress.file.is_empty() { s.progress.file = one.name.clone() }
                 // An agent that sees the photo itself can do without the text in it.
-                let enough = file_kind(one.path) is .Photo && agent.sees_pictures() && s.ask_wait > PHOTO_WAIT && (std.sys.Fs.exists(picture_path(one.path)) ?? false)
+                let enough = file_kind(one.path) is .Photo && agent.sees_pictures() && waited > PHOTO_WAIT && (std.sys.Fs.exists(picture_path(one.path)) ?? false)
                 if !enough { ready = false }
             }
-            s.ask_wait += 1
-            if !ready && s.ask_wait < MOST_WAIT { return [] }
+            if !ready && waited < MOST_WAIT { return [] }
             s.ask_job = .Running { chat }
+            s.progress.step = .Thinking
+            s.progress.heard = s.now
             let turns = s.chats[chat].turns.clone()
             let q = Question { agent, model: s.preferences.model(agent), today: today(), lawyer: s.preferences.lawyer.clone(), turns: move turns }
             if s.asked is .Case { search, court } {

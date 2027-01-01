@@ -79,3 +79,36 @@ test "settings are kept" {
         assert !back.is_on(.Claude)
     }
 }
+
+test "chats are kept, and an answer that was cut off says so" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("legal-blood-store-")?
+        defer folder.close_quiet()
+        let s = Store { folder: folder.path() }
+        let b = Book {}
+        let id = b.add("राम")
+        assert s.write(b) && s.load_chats(b).is_empty()
+        let chats: Vec<Chat> = [
+            Chat { client: id, turns: [Turn { question: "म्याद?", agent: .Codex, answer: "३० \"दिन\"", client: id, file: "A.html" }, Turn { question: "b", agent: .Claude, answer: "half", pending: true }] }
+            Chat { court: "supreme", number: "079-CP-0123", turns: [Turn { question: "c", agent: .Antigravity, problem: "x" }] }
+        ]
+        assert s.write_chats(chats)
+        let back = s.load_chats(b)
+        assert back.len() == 2
+        assert back[0].turns[0].answer == "३० \"दिन\"" && back[0].turns[0].agent is .Codex && back[0].turns[0].file == "A.html"
+        assert back[0].turns[0].problem.is_empty()
+        assert back[0].turns[1].answer == "half" && back[0].turns[1].problem == "Stopped" && !back[0].turns[1].pending
+        assert back[1].number == "079-CP-0123" && back[1].turns[0].problem == "x"
+        // With the clients gone, their numbers go to new people.
+        assert s.load_chats(Book {}).is_empty()
+        assert std.sys.Fs.exists("${folder.path()}/chats-damaged-1.json")?
+        std.sys.Fs.write_atomic("${folder.path()}/chats.json", "{oops")?
+        assert s.load_chats(b).is_empty()
+        assert std.sys.Fs.read_text("${folder.path()}/chats-damaged-2.json")? == "{oops"
+        assert s.write_chats(chats)
+        s.writable = false
+        assert s.load_chats(b).is_empty()
+        assert !s.write_chats([])
+        assert std.sys.Fs.read_text("${folder.path()}/chats.json")?.contains("म्याद")
+    }
+}

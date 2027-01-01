@@ -70,7 +70,19 @@ fn open_ask(mut s: State) {
     if s.ask.about != about { s.ask.draft.set("") }
     s.ask.on = true
     s.ask.models = false
+    s.ask.deleting = false
     s.ask.about = about
+}
+
+/// Keeps the open chat on the page that's on screen, and marks its answer as seen.
+fn follow_page(mut s: State) {
+    if !s.is_chatting() { return }
+    s.ask.about = subject(s) ?? return
+    let at = s.chat() ?? return
+    if s.chats[at].unseen {
+        s.chats[at].unseen = false
+        s.chats_changed = true
+    }
 }
 
 /// Questions to start with about what's on screen, at most four.
@@ -116,7 +128,7 @@ fn about_client(s: State, at: u64) -> Vec<str> {
     out
 }
 
-fn is_answering(s: State) -> bool { s.ask_job is .Start { .. } || s.ask_job is .Running { .. } }
+fn is_answering(s: State) -> bool { s.answering().is_some() }
 
 /// True when a check found that an agent can't answer.
 fn is_out_of_reach(s: State, agent: Agent) -> bool {
@@ -133,25 +145,63 @@ fn send_question(mut s: State) {
     if question.is_empty() || is_answering(s) || is_out_of_reach(s, agent) { return }
     let at = s.chat() ?? s.chats.len()
     if at == s.chats.len() { s.chats.push(s.chat_about(s.ask.about)) }
-    s.chats[at].turns.push(Turn { question: move question, agent })
+    let case = if s.ask.about is .Case { search, .. } { s.searches[search].number.clone() } else { "" }
+    s.chats[at].turns.push(Turn { question: move question, agent, case: move case, pending: true })
     s.ask.draft.set("")
+    begin_answer(mut s, at)
+}
+
+fn begin_answer(mut s: State, chat: u64) {
     s.asked = s.ask.about
-    s.ask_wait = 0
-    s.ask_job = .Start { chat: at }
+    s.progress = Progress {}
+    s.ask_job = .Start { chat }
+    s.chats_changed = true
+}
+
+/// Puts the last question again, to the same agent or to another one that carries on from here.
+fn retry(mut s: State, agent: Agent) {
+    let at = s.chat() ?? return
+    if !s.ask.on || is_answering(s) || s.chats[at].turns.is_empty() || !s.preferences.is_on(agent) { return }
+    let last = s.chats[at].turns.len() - 1
+    if s.chats[at].turns[last].problem.is_empty() { return }
+    let question = s.chats[at].turns[last].question.clone()
+    let case = s.chats[at].turns[last].case.clone()
+    s.chats[at].turns[last] = Turn { question: move question, agent, case: move case, pending: true }
+    if s.preferences.chosen != agent {
+        s.preferences.chosen = agent
+        s.preferences_changed = true
+    }
+    begin_answer(mut s, at)
+}
+
+/// The agents that could take over from `agent`.
+fn other_agents(s: State, agent: Agent) -> Vec<Agent> {
+    let out: Vec<Agent> = []
+    for one in agents() { if one != agent && s.preferences.is_on(one) && !is_out_of_reach(s, one) { out.push(one) } }
+    out
 }
 
 fn heard(mut s: State, move news: Heard) {
-    let chat = match s.ask_job { .Running { chat: a } => a, .Start { chat: b } => b, _ => return }
+    let chat = s.answering() ?? return
     let last = s.chats[chat].turns.len() - 1
+    s.progress.heard = s.now
+    s.progress.retrying = 0
     match move news {
-        .Text { more } => s.chats[chat].turns[last].answer.push(more)
+        .Text { more } => {
+            s.chats[chat].turns[last].answer.push(more)
+            s.progress.step = .Writing
+        }
+        .Thinking => {}
+        .Retrying { within } => s.progress.retrying = s.now + within
         .Done => {
             if s.chats[chat].turns[last].answer.trim().is_empty() { s.chats[chat].turns[last].problem = "No answer" }
-            keep_document(mut s, chat, last)
+            end_answer(mut s, chat)
             s.ask_job = .Idle
+            keep_document(mut s, chat)
         }
         .Failed { why } => {
-            s.chats[chat].turns[last].problem = if why.is_empty() { "${s.chats[chat].turns[last].agent.label()} didn't answer" } else { move why }
+            s.chats[chat].turns[last].problem = problem_text(s.chats[chat].turns[last].agent, why)
+            end_answer(mut s, chat)
             s.ask_job = .Idle
             // It may have been signed out.
             s.check_agents = true
@@ -159,19 +209,40 @@ fn heard(mut s: State, move news: Heard) {
     }
 }
 
+/// Puts what the agents print without a connection in plain words.
+pub fn problem_text(agent: Agent, why: str) -> str {
+    if why.is_empty() { return "${agent.label()} didn't answer" }
+    for sign in ["routing discovery failed", "Connection failed", "Connection error", "error sending request", "stream disconnected", "Unable to connect", "ENOTFOUND", "ECONNREFUSED", "no such host"] {
+        if why.contains(sign) { return "Couldn't reach ${agent.label()}. Check the internet connection." }
+    }
+    why.clone()
+}
+
+fn end_answer(mut s: State, chat: u64) {
+    let last = s.chats[chat].turns.len() - 1
+    s.chats[chat].turns[last].pending = false
+    s.chats[chat].unseen = !(s.is_chatting() && s.chat() == .Some(chat))
+    s.chats_changed = true
+}
+
 /// Has the document in an answer written to its client's folder. The client of a case that isn't
 /// saved yet is added first.
-fn keep_document(mut s: State, chat: u64, turn: u64) {
-    let w = split_answer(s.chats[chat].turns[turn].answer)
+fn keep_document(mut s: State, asked: u64) {
+    let chat = asked
+    let w = split_answer(s.chats[chat].turns[s.chats[chat].turns.len() - 1].answer)
     if w.body.is_empty() { return }
     let client = s.chats[chat].client
     if client == 0 {
-        if s.book.spot(s.chats[chat].court, s.chats[chat].number).is_none() { save_asked_case(mut s, chat) }
-        let spot = s.book.spot(s.chats[chat].court, s.chats[chat].number) ?? return
+        let court = s.chats[chat].court.clone()
+        let number = s.chats[chat].number.clone()
+        if s.book.spot(court, number).is_none() { save_asked_case(mut s, chat) }
+        let spot = s.book.spot(court, number) ?? return
         client = s.book.clients[spot.client].id
+        // Saving the case made this their chat, after whatever was already in it.
+        for i in 0..s.chats.len() { if s.chats[i].client == client { chat = i } }
     }
     if s.book.at(client).is_none() { return }
-    s.filings.push(.Draft { client, title: w.title.clone(), page: draft_page(w), chat, turn })
+    s.filings.push(.Draft { client, title: w.title.clone(), page: draft_page(w), chat, turn: s.chats[chat].turns.len() - 1 })
 }
 
 /// Saves the case a chat is about, which is in one of the searches.
@@ -190,17 +261,79 @@ fn save_asked_case(mut s: State, chat: u64) {
 
 /// Lists a document that was written, and opens it if its answer is still on screen.
 fn drafted(mut s: State, client: u64, name: str, day: str, chat: u64, turn: u64) {
+    added(mut s, client, name, day)
+    if chat >= s.chats.len() || turn >= s.chats[chat].turns.len() { return }
     s.chats[chat].turns[turn].client = client
     s.chats[chat].turns[turn].file = name.clone()
-    added(mut s, client, name, day)
-    let asked = subject(s)
-    let here = s.is_asking_client(client) && (asked == .Some(s.ask.about) || asked == .Some(.Client { client }))
-    if here && !s.settings && s.chat() == .Some(chat) { open_file_of(mut s, client, name) }
+    s.chats_changed = true
+    if s.is_chatting() && s.chat() == .Some(chat) { open_file_of(mut s, client, name) }
 }
 
 fn stop_answer(mut s: State) {
-    let chat = match s.ask_job { .Running { chat: a } => a, .Start { chat: b } => b, _ => return }
+    let chat = s.answering() ?? return
     let last = s.chats[chat].turns.len() - 1
     s.chats[chat].turns[last].problem = "Stopped"
+    end_answer(mut s, chat)
     s.ask_job = .Stop
+}
+
+/// Makes the chats about cases that have been saved since part of their clients'.
+fn settle_chats(mut s: State) {
+    let i: u64 = 0
+    while i < s.chats.len() {
+        let spot: Option<Spot> = if s.chats[i].client == 0 { s.book.spot(s.chats[i].court, s.chats[i].number) } else { .None }
+        if spot is .Some(found) { give_chat(mut s, i, s.book.clients[found.client].id) }
+        i += 1
+    }
+}
+
+/// Makes a chat the client's. One they already have takes its turns in, and the one being answered
+/// stays last.
+fn give_chat(mut s: State, from: u64, client: u64) {
+    s.chats_changed = true
+    let own: Option<u64> = .None
+    for i in 0..s.chats.len() { if i != from && s.chats[i].client == client { own = .Some(i) } }
+    let to = own ?? {
+        s.chats[from].client = client
+        s.chats[from].court = ""
+        s.chats[from].number = ""
+        return
+    }
+    let busy = s.answering()
+    let (first, then) = if busy == .Some(to) { (from, to) } else { (to, from) }
+    let turns = s.chats[first].turns.clone()
+    for t in s.chats[then].turns { turns.push(t.clone()) }
+    s.chats[to].turns = move turns
+    s.chats[to].unseen = s.chats[to].unseen || s.chats[from].unseen
+    if busy == .Some(from) { s.ask_job = if s.ask_job is .Start { .. } { .Start { chat: to } } else { .Running { chat: to } } }
+    remove_chat(mut s, from)
+}
+
+/// Takes a chat off the list, and ends the answer it's waiting for.
+fn remove_chat(mut s: State, at: u64) {
+    match s.ask_job {
+        .Start { chat: a } => if a == at { s.ask_job = .Stop } else if a > at { s.ask_job = .Start { chat: a - 1 } }
+        .Running { chat: b } => if b == at { s.ask_job = .Stop } else if b > at { s.ask_job = .Running { chat: b - 1 } }
+        _ => {}
+    }
+    let _ = try s.chats.remove(at)
+    s.chats_changed = true
+}
+
+/// Deletes the chat on screen. The documents that were written in it stay.
+fn delete_chat(mut s: State) {
+    s.ask.deleting = false
+    if s.chat() is .Some(at) { remove_chat(mut s, at) }
+}
+
+/// Lets go of the chat of a client who went with their last case: it's about that case again.
+fn free_chat(mut s: State, client: u64, court: str, number: str) {
+    if s.book.at(client).is_some() { return }
+    for i in 0..s.chats.len() {
+        if s.chats[i].client != client { continue }
+        s.chats[i].client = 0
+        s.chats[i].court = court.clone()
+        s.chats[i].number = number.clone()
+        s.chats_changed = true
+    }
 }

@@ -84,6 +84,10 @@ pub enum Msg {
     ChooseModel { agent: Agent, model: str }
     SendQuestion
     StopAnswer
+    /// Puts the last question again, to this agent.
+    TryAgain { agent: Agent }
+    AskDeleteChat { sure: bool }
+    DeleteChat
     Heard { news: Heard }
     Copy { text: str }
     ChooseFiles
@@ -401,16 +405,8 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             remove_case(mut s, court, number)
         }
         .ToggleClients => s.choosing = !s.choosing
-        .GiveCase { client } => if open_key(s) is .Some(key) {
-            s.choosing = false
-            s.book.give_case(key.0, key.1, client)
-            touch(mut s)
-        }
-        .GiveToParty { name } => if open_key(s) is .Some(key) {
-            s.choosing = false
-            s.book.give_case_to_party(key.0, key.1, name)
-            touch(mut s)
-        }
+        .GiveCase { client } => give_open_case(mut s, client, "")
+        .GiveToParty { name } => give_open_case(mut s, 0, name)
         .OpenSettings => open_settings(mut s)
         .ShowTab { tab } => {
             s.ask.models = false
@@ -442,6 +438,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .CloseAsk => {
             s.ask.on = false
             s.ask.models = false
+            s.ask.deleting = false
         }
         .Draft { change } => { let _ = s.ask.draft.apply_change(change) }
         .Suggest { text } => {
@@ -458,6 +455,9 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .SendQuestion => send_question(mut s)
         .StopAnswer => stop_answer(mut s)
+        .TryAgain { agent } => retry(mut s, agent)
+        .AskDeleteChat { sure } => s.ask.deleting = sure
+        .DeleteChat => delete_chat(mut s)
         .Heard { news } => heard(mut s, move news)
         .Copy { text } => s.copied = move text
         .ChooseFiles => if s.open_client() is .Some(at) { s.chores.push(.Choose { client: s.book.clients[at].id }) }
@@ -496,4 +496,5 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .CloseReview => s.google.on = false
         .FocusName => if s.is_editing() { cmds.focus(name_field()) }
     }
+    follow_page(mut s)
 }

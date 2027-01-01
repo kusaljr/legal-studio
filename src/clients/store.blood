@@ -6,6 +6,8 @@ pub struct Store {
     pub folder: str
     /// False when what's on disk couldn't be read, so that it's never written over.
     pub writable: bool = true
+    /// The same for the chats.
+    pub keeps_chats: bool = true
 }
 
 pub struct Loaded { pub book: Book, pub trouble: str }
@@ -65,6 +67,65 @@ pub fn Store.write(s: Store, book: Book) -> bool needs { std.sys.Fs } {
     try {
         std.sys.Fs.make_dir_all(s.folder)?
         std.sys.Fs.write_atomic(clients_file(s), text)?
+        true
+    } catch { _ => false }
+}
+
+fn chats_file(s: Store) -> str { "${s.folder}/chats.json" }
+
+@derive(std.Json)
+struct Chats { pub chats: Vec<Chat> = [] }
+
+/// Reads the chats, which go by the clients' ids. So they're set aside too, as are damaged ones,
+/// when the clients they belong to are gone. Nothing is ever written over that couldn't be read.
+pub fn Store.load_chats(mut s: Store, book: Book) -> Vec<Chat> needs { std.sys.Fs } {
+    let path = chats_file(s)
+    if !s.writable {
+        s.keeps_chats = false
+        return []
+    }
+    if !(std.sys.Fs.exists(path) ?? true) { return [] }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        _ => {
+            s.keeps_chats = false
+            return []
+        }
+    }
+    let read = try { Option.Some(std.json.decode<Chats>(text)?) } catch { _ => .None }
+    if read is .Some(all) && fits(all.chats, book) {
+        let out = all.chats.clone()
+        for i in 0..out.len() {
+            for k in 0..out[i].turns.len() {
+                if !out[i].turns[k].pending { continue }
+                out[i].turns[k].pending = false
+                out[i].turns[k].problem = "Stopped"
+            }
+        }
+        return out
+    }
+    for n in 1u64..1000 {
+        let to = "${s.folder}/chats-damaged-$n.json"
+        if std.sys.Fs.exists(to) ?? true { continue }
+        let moved = try { std.sys.Fs.rename(path, to)?; true } catch { _ => false }
+        if moved { return [] }
+        break
+    }
+    s.keeps_chats = false
+    []
+}
+
+/// False when a chat belongs to a client this book has never had.
+fn fits(chats: Vec<Chat>, book: Book) -> bool {
+    for c in chats { if c.client >= book.next_id { return false } }
+    true
+}
+
+pub fn Store.write_chats(s: Store, chats: Vec<Chat>) -> bool needs { std.sys.Fs } {
+    if !s.keeps_chats { return false }
+    let text = std.json.encode(Chats { chats: chats.clone() })
+    try {
+        std.sys.Fs.make_dir_all(s.folder)?
+        std.sys.Fs.write_atomic(chats_file(s), text)?
         true
     } catch { _ => false }
 }
