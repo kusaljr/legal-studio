@@ -101,13 +101,15 @@ test "an agent is set up in the settings and asked beside the case" {
     let models: Vec<Model> = [Model { id: "opus", name: "Opus" }]
     send(mut h.state, .Checked { state: AgentState { agent: .Claude, login: .Ready, models: move models } })
     frame(mut w, h, mut sh)
-    let claude = page.child("settings").child("body").child("ai").child("lane").child("claude")
+    let tabs = page.child("settings").child("tabs")
+    click(mut w, mut h, mut sh, tabs.child("ai").child("go"))
+    let claude = page.child("settings").child("body").child("inset").child("ai").child("claude")
     click(mut w, mut h, mut sh, claude.child("row").child("on").child("go"))
     assert h.state.preferences.is_on(.Claude)
     click(mut w, mut h, mut sh, claude.child("row").child("model").child("go"))
-    click(mut w, mut h, mut sh, claude.child("models").child("list").index(0).child("pick"))
+    click(mut w, mut h, mut sh, claude.child("models").index(0).child("Opus"))
     assert h.state.preferences.model(.Claude) == "opus"
-    click(mut w, mut h, mut sh, page.child("settings").child("top").child("lane").child("row").child("back").child("go"))
+    click(mut w, mut h, mut sh, tabs.child("top").child("back").child("go"))
     assert !h.state.settings
 
     let facts = page.child("results").child("body").child("about").child("case").index(1).child("facts").child("lane")
@@ -191,7 +193,7 @@ test "the lawyer's details are kept with the settings" {
     send(mut h.state, .OpenSettings)
     frame(mut w, h, mut sh)
     assert h.state.lawyer[2].value == "98"
-    let name = ui.key("root").child("page").child("settings").child("body").child("lawyer").child("lane").child("Name").child("field")
+    let name = ui.key("root").child("page").child("settings").child("body").child("inset").child("lawyer").child("Name").child("line").child("field")
     assert w.rect_of(name).is_some()
     w.input(mut h, .Focus { id: name })
     w.input(mut h, .Commit { text: "Asha" })

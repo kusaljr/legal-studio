@@ -1,103 +1,206 @@
-/// The settings: which AI apps to use, with which model, and the lawyer named in court papers.
+/// The settings, one part at a time, with the parts listed beside them.
 namespace legal_blood
 
+const LINE_H: f32 = 52.0
+const AGENT_H: f32 = 72.0
+const AGENT_ICON: f32 = 28.0
+const AGENT_GAP: f32 = 16.0
+
+const TABS_W: f32 = 232.0
+/// The space between the list and what's beside it.
+const TABS_GAP: f32 = 40.0
+
 fn settings_page(s: State, mut v: ui.View<Msg>) {
-    v.col("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        lane(mut v, "top", .Hug, 0.0, TOP_X) { mut v =>
-            v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: TOP_H }, gap: 8.0, align: .Center }) { mut v =>
-                v.key(.Escape, ui.Mods {}, .CloseSettings)
-                icon_button(mut v, "back", "arrow.left", "Close settings", .CloseSettings)
-                title(mut v, "title", "Settings", 24.0)
-            }
+    v.row("settings", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseSettings)
+        settings_tabs(s, mut v)
+        let line = v.style(ui.Style { bg: .Some(rgb(LINE)) })
+        v.rect("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: line })
+        if s.tab is .Google && !s.has_firm() {
+            find_firm(s, mut v)
+            return
         }
         v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            lane(mut v, "ai", .Hug, 0.0) { mut v => agent_rows(s, mut v) }
-            lane(mut v, "lawyer", .Hug, 0.0) { mut v => lawyer_rows(s, mut v) }
+            let inset = v.style(ui.Style { pad: ui.Insets { left: TABS_GAP, top: 8.0, right: EDGE, bottom: 40.0 } })
+            let room = std.num.min(v.width() - TABS_W - 1.0 - TABS_GAP - EDGE, BAR_W)
+            v.col("inset", ui.Box { w: .Fill, style: inset }) { mut v =>
+                v.col(s.tab.key(), ui.Box { w: .Fixed { pt: room } }) { mut v =>
+                    match s.tab {
+                        .Lawyer => lawyer_lines(s, room, mut v)
+                        .Ai => agent_lines(s, room, mut v)
+                        .Google => google_lines(s, room, mut v)
+                    }
+                }
+            }
         }
     }
 }
 
-fn agent_rows(s: State, mut v: ui.View<Msg>) {
-    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center }) { mut v =>
-        title(mut v, "title", "AI", 17.0)
+fn settings_tabs(s: State, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(rgb(SIDE)), pad: ui.Insets { left: TOP_X, top: 0.0, right: TOP_X, bottom: 12.0 } })
+    v.col("tabs", ui.Box { w: .Fixed { pt: TABS_W }, h: .Fill, gap: 2.0, style: back }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Fixed { pt: TOP_H + 16.0 }, gap: 6.0, align: .Center }) { mut v =>
+            icon_button(mut v, "back", "arrow.left", "Close settings", .CloseSettings)
+            title(mut v, "title", "Settings", 22.0)
+        }
+        settings_tab(s, .Lawyer, mut v)
+        let label = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 18.0, right: 0.0, bottom: 6.0 } })
+        v.col("group", ui.Box { w: .Fill, style: label }) { mut v => write(mut v, "text", "Integrations", 12.5, ui.FACE_MEDIUM, MUTED) }
+        settings_tab(s, .Ai, mut v)
+        settings_tab(s, .Google, mut v)
+    }
+}
+
+fn settings_tab(s: State, tab: SettingsTab, mut v: ui.View<Msg>) {
+    let here = s.tab == tab
+    v.stack(tab.key(), ui.Box { w: .Fill, h: .Fixed { pt: 36.0 } }) { mut v =>
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(14.0, if here { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), color: .Some(rgb(INK))
+            bg: .Some(if here { rgb(0xE6E6EC) } else { ui.Color.clear() }), hover_bg: .Some(rgb(if here { 0xE6E6EC } else { HOVER }))
+            radius: CORNER, pad: ui.Insets { left: 38.0, top: 9.0, right: 10.0, bottom: 8.0 }
+        })
+        v.button_box("go", tab.label(), .Fill, .Fill, st, .ShowTab { tab })
+        v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+        v.row("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }) { mut v =>
+            v.decorative()
+            v.system_symbol("glyph", tab.symbol(), 18.0, 15.0, ui.FACE_MEDIUM, .Color { color: rgb(if here { CLOTH } else { MUTED }) })
+        }
+    }
+}
+
+/// A part's title, with a button or nothing at the other end of its `w` points.
+fn settings_head(mut v: ui.View<Msg>, text: str, w: f32, more: |mut ui.View<Msg>| -> ()) {
+    v.row("head", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 56.0 }, align: .Center }) { mut v =>
+        title(mut v, "title", text, 22.0)
         v.spacer("push", .Fill, .Fixed { pt: 1.0 })
-        icon_button(mut v, "refresh", "arrow.clockwise", "Check again", .CheckAgents, MUTED, 13.0)
+        more(mut v)
     }
-    for agent in agents() {
-        v.col(agent.command(), ui.Box { w: .Fill }) { mut v => agent_row(s, agent, mut v) }
-    }
-    gap(mut v, "end", 14.0)
 }
 
-fn lawyer_rows(s: State, mut v: ui.View<Msg>) {
-    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center }) { mut v => title(mut v, "title", "Lawyer", 17.0) }
-    for field in lawyer_fields() {
-        v.row(field.label(), ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, gap: 12.0, align: .Center }) { mut v =>
-            let st = v.style(ink("", 13.5, ui.FACE_REGULAR, MUTED))
-            v.text_box("label", field.label(), .Fixed { pt: 110.0 }, .Hug, st)
-            lawyer_field(s, field, mut v)
+fn lawyer_lines(s: State, room: f32, mut v: ui.View<Msg>) {
+    settings_head(mut v, "Lawyer", room, |_| {})
+    for f in lawyer_fields() {
+        settings_line(mut v, f.label(), f.label()) { mut v =>
+            line_field(mut v, f.label(), s.lawyer[f.place()], |move change| .EditLawyer { field: f, change: move change })
         }
     }
-    gap(mut v, "end", 40.0)
+    rule(mut v, "end")
 }
 
-fn lawyer_field(s: State, f: LawyerField, mut v: ui.View<Msg>) {
-    field(mut v, "field", f.label(), s.lawyer[f.place()], .Fill, |move change| .EditLawyer { field: f, change: move change })
+/// A line with its label at the left, under a rule.
+fn settings_line(mut v: ui.View<Msg>, key: str, label: str, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill }) { mut v =>
+        rule(mut v, "rule")
+        v.row("line", ui.Box { w: .Fill, h: .Hug, min_h: LINE_H, align: .Center }) { mut v =>
+            let st = v.style(ink("", 13.5, ui.FACE_REGULAR, MUTED))
+            v.text_box("label", label, .Fixed { pt: 116.0 }, .Hug, st)
+            body(mut v)
+        }
+    }
 }
 
-fn agent_row(s: State, agent: Agent, mut v: ui.View<Msg>) {
+/// A field with no box of its own until it's pointed at: the line it's on is enough.
+fn line_field(mut v: ui.View<Msg>, label: str, value: ui.TextField, send: |move ui.FieldChange| -> Msg) {
+    let typing = v.style(ui.Style {
+        bg: .Some(rgb(0xFFFFFF)), hover_bg: .Some(rgb(WASH)), pressed_bg: .Some(rgb(0xFFFFFF)), radius: CORNER
+        pad: ui.Insets.xy(10.0, 8.0), color: field_ink(value), caret_ink: .Some(rgb(INK))
+    })
+    let face = if value.value.is_empty() { ui.FACE_REGULAR } else { ui.FACE_MEDIUM }
+    v.text_field("field", label, value, .{ h: .Fixed { pt: 36.0 }, font: .Some(font_for(value.value, 15.0, face)), style: typing }, send)
+}
+
+fn agent_lines(s: State, room: f32, mut v: ui.View<Msg>) {
+    // The button's symbol, not its edge, ends where the lines do.
+    settings_head(mut v, "AI", room + 10.0, |mut v| icon_button(mut v, "refresh", "arrow.clockwise", "Check again", .CheckAgents, MUTED, 13.0))
+    for agent in agents() {
+        v.col(agent.command(), ui.Box { w: .Fill }) { mut v => agent_line(s, agent, room, mut v) }
+    }
+    rule(mut v, "end")
+}
+
+fn agent_line(s: State, agent: Agent, room: f32, mut v: ui.View<Msg>) {
     let a = s.agents[s.agent(agent)]
     let on = s.preferences.is_on(agent)
     let model = s.preferences.model(agent)
-    let open = s.picking == .Some(agent)
-    let card = v.style(ui.Style { bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(LINE)), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(18.0, 0.0) })
-    v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: 84.0 }, gap: 10.0, align: .Center, style: card }) { mut v =>
-        agent_icon(s, mut v, agent, 36.0)
-        v.spacer("space", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
-        v.col("about", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-            v.row("name", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                write(mut v, "label", agent.label(), 16.0, ui.FACE_SEMIBOLD, INK)
-                if !a.version.is_empty() { write(mut v, "version", a.version, 12.5, ui.FACE_REGULAR, FAINT) }
-            }
-            v.row("login", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
-                if a.login is .Checking {
-                    ui.kit.spinner(mut v, "busy", 11.0, rgb(MUTED))
-                } else {
-                    let dot = v.style(ui.Style { bg: .Some(rgb(login_color(a.login))), radius: 3.5 })
-                    v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot })
-                }
-                write(mut v, "text", login_text(a), 13.0, ui.FACE_REGULAR, MUTED)
-            }
+    let can_pick = on && a.login is .Ready && !a.models.is_empty()
+    let open = can_pick && s.picking == .Some(agent)
+    rule(mut v, "rule")
+    v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: AGENT_H }, gap: AGENT_GAP, align: .Center }) { mut v =>
+        agent_icon(s, mut v, agent, AGENT_ICON)
+        v.col("about", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            write(mut v, "label", agent.label(), 15.0, ui.FACE_SEMIBOLD, INK)
+            write(mut v, "login", login_text(a), 13.0, ui.FACE_REGULAR, if a.login is .SignedOut { AMBER } else { MUTED })
         }
         match a.login {
             .Missing => outline_button(mut v, "install", "Install", .Install { agent })
             .SignedOut => outline_button(mut v, "sign-in", "Sign in", .SignIn { agent })
-            .Ready => if !a.models.is_empty() {
-                symbol_button(mut v, "model", if open { "chevron.up" } else { "chevron.down" }, model_name(a, model), MUTED, 240.0, .PickModel { agent })
-            }
+            .Ready => if can_pick { model_button(model_name(a, model), open, agent, mut v) }
             .Unchecked | .Checking => {}
         }
         if !(a.login is .Missing) || on { toggle(mut v, "on", "Use ${agent.label()}", on, .SwitchAgent { agent }) }
     }
-    if open {
-        gap(mut v, "before", 6.0)
-        models_list(a, model, mut v)
-    }
-    gap(mut v, "after", 10.0)
+    if open { model_choices(a, model, room - AGENT_ICON - AGENT_GAP, mut v) }
 }
 
-fn models_list(a: AgentState, model: str, mut v: ui.View<Msg>) {
-    let card = v.style(ui.Style { bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(LINE)), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(6.0) })
-    v.col("models", ui.Box { w: .Fill, style: card }) { mut v =>
-        v.scroll("list", ui.Box { w: .Fill, h: .Fixed { pt: CHOICE_H * std.num.min(a.models.len() + 1, 7).to_f32() } }) { mut v =>
-            plain_button(mut v, "default", "Default", CHOICE_H, 10.0, model.is_empty(), .SetModel { agent: a.agent, model: "" })
-            for i in 0..a.models.len() {
-                v.row_ix(i, ui.Box { w: .Fill }) { mut v =>
-                    plain_button(mut v, "pick", a.models[i].name, CHOICE_H, 10.0, a.models[i].id == model, .SetModel { agent: a.agent, model: a.models[i].id.clone() })
-                }
-            }
+fn model_button(name: str, open: bool, agent: Agent, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(13.5, ui.FACE_REGULAR)
+    let w = std.num.min(v.measure_text(name, font) + 42.0, 260.0)
+    v.stack("model", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 32.0 } }) { mut v =>
+        let st = v.style(ui.Style {
+            font, color: .Some(rgb(INK)), bg: .Some(if open { rgb(HOVER) } else { ui.Color.clear() }), hover_bg: .Some(rgb(HOVER))
+            radius: CORNER, pad: ui.Insets { left: 12.0, top: 7.0, right: 28.0, bottom: 6.0 }
+        })
+        v.button_box("go", name, .Fill, .Fill, st, .PickModel { agent })
+        v.describe(if open { ui.EXPANDED } else { 0u8 }, "")
+        let over = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 11.0, bottom: 0.0 } })
+        v.row("chevron", ui.Box { w: .Fill, h: .Fill, align: .Center, style: over }) { mut v =>
+            v.decorative()
+            v.spacer("push", .Fill, .Fill)
+            v.system_symbol("icon", if open { "chevron.up" } else { "chevron.down" }, 11.0, 9.0, ui.FACE_MEDIUM, .Color { color: rgb(MUTED) })
         }
     }
+}
+
+const MODEL_GAP: f32 = 6.0
+
+/// Every model side by side under the agent's name, on as many lines as they need.
+fn model_choices(a: AgentState, model: str, room: f32, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
+    let inset = v.style(ui.Style { pad: ui.Insets { left: AGENT_ICON + AGENT_GAP, top: 0.0, right: 0.0, bottom: 18.0 } })
+    v.col("models", ui.Box { w: .Fill, gap: MODEL_GAP, style: inset }) { mut v =>
+        // The first is the agent's own default, then its models in order.
+        let next: u64 = 0
+        let line: u64 = 0
+        while next <= a.models.len() {
+            let first = next
+            let used: f32 = 0.0
+            while next <= a.models.len() {
+                let w = v.measure_text(choice_name(a, next), font) + 26.0
+                if next > first && used + w > room { break }
+                used += w + MODEL_GAP
+                next += 1
+            }
+            v.row_ix(line, ui.Box { w: .Fill, gap: MODEL_GAP }) { mut v =>
+                for i in first..next {
+                    let id = if i == 0 { "" } else { a.models[i - 1].id.clone() }
+                    model_choice(mut v, choice_name(a, i), id == model, .SetModel { agent: a.agent, model: id.clone() })
+                }
+            }
+            line += 1
+        }
+    }
+}
+
+fn choice_name(a: AgentState, i: u64) -> str { if i == 0 { "Default" } else { a.models[i - 1].name.clone() } }
+
+fn model_choice(mut v: ui.View<Msg>, name: str, here: bool, move msg: Msg) {
+    let st = v.style(ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_MEDIUM), color: .Some(rgb(if here { 0xFFFFFF } else { INK })), bg: .Some(rgb(if here { INK } else { WASH }))
+        hover_bg: .Some(rgb(if here { INK } else { HOVER })), radius: CORNER, pad: ui.Insets.xy(13.0, 7.0)
+    })
+    v.button_box(name, name, .Hug, .Fixed { pt: 32.0 }, st, move msg)
+    v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
 fn login_text(a: AgentState) -> str {
@@ -105,15 +208,11 @@ fn login_text(a: AgentState) -> str {
         .Unchecked | .Checking => "Checking"
         .Missing => "Not installed"
         .SignedOut => "Signed out"
-        .Ready => if a.plan.is_empty() { "Signed in" } else { "Signed in, ${a.plan}" }
+        .Ready => if a.plan.is_empty() { "Signed in" } else { "Signed in (${a.plan})" }
     }
-}
-
-fn login_color(login: Login) -> u32 {
-    match login { .Ready => 0x2E9E62, .SignedOut => 0xE0A020, _ => 0xC3C3CB }
 }
 
 fn model_name(a: AgentState, model: str) -> str {
     for one in a.models { if one.id == model { return one.name.clone() } }
-    if model.is_empty() { "Default model" } else { model.clone() }
+    if model.is_empty() { "Default" } else { model.clone() }
 }

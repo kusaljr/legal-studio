@@ -140,6 +140,8 @@ pub enum Chore {
     Print
     Reveal
     OpenOutside
+    /// Opens the Mac's own menu for sending a link.
+    Share { link: str }
     /// One of the editor's commands, such as `bold`.
     Format { command: str }
 }
@@ -150,7 +152,52 @@ pub enum AskJob { Idle, Start { chat: u64 }, Running { chat: u64 }, Stop }
 
 /// Something to open outside the app.
 @derive(Copy, Eq)
-pub enum Visit { SignIn { agent: Agent }, Install { agent: Agent } }
+pub enum Visit {
+    SignIn { agent: Agent }
+    Install { agent: Agent }
+    /// The firm's page on Google Maps.
+    Firm
+}
+
+/// The parts of the settings.
+@derive(Copy, Eq)
+pub enum SettingsTab { Lawyer, Ai, Google }
+
+pub fn SettingsTab.key(t: SettingsTab) -> str { match t { .Lawyer => "lawyer", .Ai => "ai", .Google => "google" } }
+
+pub fn SettingsTab.label(t: SettingsTab) -> str { match t { .Lawyer => "Lawyer", .Ai => "AI", .Google => "Google Business" } }
+
+fn SettingsTab.symbol(t: SettingsTab) -> str { match t { .Lawyer => "person.text.rectangle", .Ai => "sparkles", .Google => "building.2" } }
+
+/// What the main loop should do next about the firm on Google.
+@derive(Eq)
+pub enum GoogleJob {
+    Idle
+    /// Ask for the firm's preview.
+    Read { firm: Firm }
+    Reading { firm: Firm }
+    /// Delete its photo.
+    Forget
+}
+
+/// The lawyer's firm on Google. The firm itself is in the preferences.
+pub struct GooglePanel {
+    /// The firm Google Maps is open at while one is being picked.
+    pub seen: Option<Firm> = .None
+    /// True when Google Maps couldn't be reached.
+    pub offline: bool = false
+    pub job: GoogleJob = .Idle
+    pub reading: bool = false
+    /// True while the firm's photo is still to be put on the window.
+    pub draw_photo: bool = true
+    pub photo: ui.ImageId = ui.ImageId.none()
+    pub has_photo: bool = false
+    /// True while the code for reviews covers the window.
+    pub on: bool = false
+    pub code: ui.ImageId = ui.ImageId.none()
+    /// The link `code` was drawn for.
+    pub coded: str = ""
+}
 
 pub struct State {
     pub courts: Vec<Court>
@@ -180,6 +227,7 @@ pub struct State {
     pub trouble: str = ""
     /// True while the settings cover the page.
     pub settings: bool = false
+    pub tab: SettingsTab = .Lawyer
     pub preferences: Preferences = Preferences {}
     pub preferences_changed: bool = false
     /// The agents' icons, in the same order as `agents`.
@@ -209,6 +257,7 @@ pub struct State {
     pub expecting: bool = false
     /// What the fields about the lawyer hold, in the order of `LawyerField`.
     pub lawyer: [ui.TextField; 4] = [ui.TextField {}, ui.TextField {}, ui.TextField {}, ui.TextField {}]
+    pub google: GooglePanel = GooglePanel {}
     /// Text for the clipboard.
     pub copied: str = ""
 }
@@ -291,7 +340,7 @@ pub fn State.open_file(s: State) -> Option<(u64, str)> {
 }
 
 /// True while the document on screen is hidden by something the app draws over it.
-pub fn State.is_covered(s: State) -> bool { s.picker || s.phone.on }
+pub fn State.is_covered(s: State) -> bool { s.picker || s.phone.on || s.google.on }
 
 /// The position of the client whose page is open.
 pub fn State.open_client(s: State) -> Option<u64> { s.book.at(s.client ?? return .None) }
@@ -333,4 +382,19 @@ pub fn State.thumb(s: State, client: u64, name: str) -> Option<ui.ImageId> {
 pub fn State.is_waiting(s: State) -> bool {
     !(s.job is .Idle) || !(s.read_job is .Idle) || !(s.ask_job is .Idle) || s.unsaved > 0 || s.check_agents || s.signing_in.is_some()
         || s.expecting || s.phone.on || !s.chores.is_empty() || !s.filings.is_empty() || s.next_thumb().is_some()
+        || !(s.google.job is .Idle) || s.needs_review_code() || s.shows_maps()
+}
+
+/// True once the lawyer's firm is known.
+pub fn State.has_firm(s: State) -> bool { is_firm_id(s.preferences.firm.id) }
+
+/// Where a client writes a review of the firm, or `""` while there's none.
+pub fn State.review_link(s: State) -> str { if s.has_firm() { s.preferences.firm.review_page() } else { "" } }
+
+/// True while the code for reviews is on screen and not drawn yet.
+pub fn State.needs_review_code(s: State) -> bool { s.google.on && s.has_firm() && s.google.coded != s.review_link() }
+
+/// True while Google Maps belongs on the page, for picking the firm.
+pub fn State.shows_maps(s: State) -> bool {
+    s.settings && s.tab is .Google && !s.has_firm() && !s.google.reading && !s.google.offline && !s.is_covered()
 }

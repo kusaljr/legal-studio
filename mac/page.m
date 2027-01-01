@@ -6,6 +6,7 @@
 #import <PDFKit/PDFKit.h>
 #import <Quartz/Quartz.h>
 #import <WebKit/WebKit.h>
+#import "page.h"
 
 // From the `ui` package: the window behind a host handle.
 extern void *blood_mac_nswindow(uint64_t host);
@@ -23,10 +24,6 @@ static bool shared_command(NSString *name);
 @property(nonatomic, copy) NSString *saved;
 @property(nonatomic, strong) NSTimer *clock;
 - (void)save:(void (^)(void))then;
-@end
-
-// Gives the page the usual editing shortcuts, which otherwise need an Edit menu.
-@interface PaperView : WKWebView
 @end
 
 @implementation PaperView
@@ -197,8 +194,8 @@ static NSString *text(const uint8_t *bytes, size_t len) {
     return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] ?: @"";
 }
 
-// Gives typing back to the app's own view, the only other one that takes text.
-static void refocus(NSWindow *window, NSView *gone) {
+// The app's own view is the only other one that takes text.
+void legal_refocus(NSWindow *window, NSView *gone) {
     NSResponder *first = window.firstResponder;
     if (![first isKindOfClass:NSView.class] || ![(NSView *)first isDescendantOf:gone]) return;
     for (NSView *view in window.contentView.subviews) {
@@ -215,13 +212,13 @@ static void close_page(void) {
         saving++;
         [old save:^{ saving--; }];
     }
-    refocus(old.view.window, old.view);
+    legal_refocus(old.view.window, old.view);
     [old.view removeFromSuperview];
 }
 
 static void close_preview(void) {
     if (!preview) return;
-    refocus(preview.window, preview);
+    legal_refocus(preview.window, preview);
     [preview removeFromSuperview];
     [preview close];
     preview = nil;

@@ -368,6 +368,21 @@ void legal_open(const uint8_t *path, size_t len) {
     @autoreleasepool { [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:text(path, len)]]; }
 }
 
+// Opens the Mac's share menu for a link, where the pointer is.
+void legal_share(uint64_t host, const uint8_t *link, size_t len) {
+    @autoreleasepool {
+        NSView *view = ((__bridge NSWindow *)blood_mac_nswindow(host)).contentView;
+        NSURL *url = [NSURL URLWithString:text(link, len)];
+        if (!view || !url) return;
+        NSPoint at = [view convertPoint:view.window.mouseLocationOutsideOfEventStream fromView:nil];
+        // The button may have been pressed from the keyboard.
+        if (!NSPointInRect(at, view.bounds)) at = NSMakePoint(NSMidX(view.bounds), NSMidY(view.bounds));
+        static NSSharingServicePicker *menu;
+        menu = [[NSSharingServicePicker alloc] initWithItems:@[ url ]];
+        [menu showRelativeToRect:NSMakeRect(at.x, at.y, 1, 1) ofView:view preferredEdge:NSRectEdgeMaxY];
+    }
+}
+
 // Today's date, as 2027-01-31.
 uint64_t legal_today(uint8_t *out, size_t room) {
     @autoreleasepool {

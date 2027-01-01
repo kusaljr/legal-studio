@@ -1,0 +1,113 @@
+namespace legal_blood
+
+const AT_COURT: str = "https://www.google.com/maps/place/Supreme+Court/@27.6954576,85.3222792,17z/data=!3m1!4b1!4m6!3m5!1s0x39eb19af2e3e81ab:0xd88e7df89e40765!8m2!3d27.6954576!4d85.3222792!16zL20vMDd6OGNm?entry=ttu&g_ep=EgoyMDI2"
+
+test "a firm is known by the address of its page on Google Maps" {
+    assert firm_at(AT_COURT) == Option.Some(Firm { id: "0x39eb19af2e3e81ab:0xd88e7df89e40765", name: "Supreme Court" })
+    // Picked from a search, after the town it's in, with a name in Nepali.
+    let found = firm_at("https://www.google.com/maps/place/%E0%A4%B2+%E0%A4%AB%E0%A4%B0%E0%A5%8D%E0%A4%AE+%26+Co/@27.7,85.3,17z/data=!4m13!1m7!3m6!1s0xaa1:0xbb2!2sKathmandu!3b1!3m4!1s0xCC3:0xdd4!8m2!3d27.7") ?? Firm {}
+    assert found.id == "0xCC3:0xdd4"
+    assert found.name == "ल फर्म & Co"
+    for other in ["", "!", "https://www.google.com/maps/@28.2,84,7z?entry=ttu", "https://www.google.com/maps/search/law+firm/@27.7,85.3,13z/data=!3m1!4b1", "https://www.google.com/maps/place/Kathmandu/@27.7,85.3,12z", "https://www.google.com/maps/place/A/data=!1s0xzz:0x1", "https://www.google.com/maps/place/A/data=!1s0x12"] {
+        assert firm_at(other).is_none()
+    }
+}
+
+test "the preview adds the address, and the links are Google's own" {
+    let firm = with_preview(firm_at(AT_COURT) ?? Firm {}, "Supreme Court · Ramshah Path, Kathmandu, Bagmati Province 44600")
+    assert firm.name == "Supreme Court"
+    assert firm.address == "Ramshah Path, Kathmandu, Bagmati Province 44600"
+    assert firm.review_page() == "https://www.google.com/maps/place//data=!4m3!3m2!1s0x39eb19af2e3e81ab:0xd88e7df89e40765!12e1"
+    for none in ["", "Google Maps", " · "] {
+        let plain = with_preview(firm_at(AT_COURT) ?? Firm {}, none)
+        assert plain.name == "Supreme Court"
+        assert plain.address.is_empty()
+    }
+    assert plain_part("50%") == "50%"
+    assert plain_part("a%2") == "a%2"
+}
+
+test "the firm is kept with the settings, and settings from before it still open" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("legal-blood-firm-")?
+        defer folder.close_quiet()
+        let store = Store { folder: "${folder.path()}/kept" }
+        let s = State.new()
+        send(mut s, .KeepFirm { firm: Firm { id: "0x1a:0x2b", name: "Example Law Firm", address: "Kathmandu" } })
+        assert s.preferences_changed
+        assert store.write_preferences(s.preferences)
+        assert store.load_preferences().firm == s.preferences.firm
+        let picture = "${folder.path()}/new"
+        std.sys.Fs.write_atomic(picture, "abc")?
+        store.keep_firm_photo(picture)
+        assert std.sys.Fs.read_text(store.firm_photo())? == "abc"
+        assert !std.sys.Fs.exists(picture)?
+        // A firm without a photo doesn't get the last one's.
+        store.keep_firm_photo(picture)
+        assert !std.sys.Fs.exists(store.firm_photo())?
+        std.sys.Fs.write_atomic("${store.folder}/settings.json", "{\"agents\":[{\"agent\":\"Codex\",\"on\":true,\"model\":\"\"}],\"chosen\":\"Codex\",\"lawyer\":{\"name\":\"Asha\"},\"google\":{\"key\":\"AIza\",\"link\":\"https://g.page/r/x\"}}")?
+        let old = store.load_preferences()
+        assert old.lawyer.name == "Asha"
+        assert old.is_on(.Codex)
+        assert old.firm.id.is_empty()
+    }
+}
+
+test "a firm is picked on the map, shared and changed" {
+    for (width, height) in [(1440.0f32, 870.0f32), (1060.0, 560.0)] {
+        let w = ui.Scene.open<Msg>(65536, width, height)
+        let h = Harness { state: State.new() }
+        let sh = ui.FakeShell {}
+        frame(mut w, h, mut sh)
+        let page = ui.key("root").child("page")
+        let button = page.child("header").child("tools").child("review").child("go")
+        assert !h.state.shows_maps()
+        click(mut w, mut h, mut sh, button)
+        assert h.state.shows_maps()
+        let find = page.child("settings").child("find")
+        let use = find.child("bar").child("use")
+        assert w.rect_of(use).is_none()
+        let .Some(space) = w.rect_of(find.child("space")) else { assert false; return }
+        assert space == maps_rect(width, height)
+        send(mut h.state, .SeeFirm { firm: firm_at(AT_COURT) })
+        frame(mut w, h, mut sh)
+        click(mut w, mut h, mut sh, use)
+        let firm = h.state.google.seen.clone() ?? Firm {}
+        assert h.state.google.job == GoogleJob.Read { firm: firm.clone() }
+        assert firm.name == "Supreme Court"
+        // The map makes way while the preview is fetched.
+        assert !h.state.shows_maps()
+        h.state.google.job = .Idle
+        send(mut h.state, .KeepFirm { firm: firm.clone() })
+        assert h.state.has_firm()
+        assert h.state.google.draw_photo
+        h.state.google.has_photo = true
+        frame(mut w, h, mut sh)
+
+        let .Some(bar) = w.rect_of(search_bar()) else { assert false; return }
+        let .Some(share) = w.rect_of(button) else { assert false; return }
+        assert bar.w == BAR_W
+        assert bar.x + bar.w < share.x
+        click(mut w, mut h, mut sh, button)
+        assert h.state.google.on
+        assert h.state.needs_review_code()
+        let card = ui.key("root").child("review").child("place").child("card")
+        let .Some(r) = w.rect_of(card) else { assert false; return }
+        assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= width && r.y + r.h <= height
+        click(mut w, mut h, mut sh, card.child("scan").child("actions").child("share").child("go"))
+        assert h.state.chores == [Chore.Share { link: firm.review_page() }]
+        h.state.chores.clear()
+        click(mut w, mut h, mut sh, card.child("scan").child("actions").child("close"))
+        assert !h.state.google.on
+
+        click(mut w, mut h, mut sh, page.child("settings").child("body").child("inset").child("google").child("firm").child("facts").child("actions").child("unlink"))
+        assert !h.state.has_firm()
+        h.state.google.job = .Idle
+        assert h.state.shows_maps()
+        send(mut h.state, .MapsOffline { offline: true })
+        assert !h.state.shows_maps()
+        frame(mut w, h, mut sh)
+        click(mut w, mut h, mut sh, find.child("space").child("again"))
+        assert h.state.shows_maps()
+    }
+}

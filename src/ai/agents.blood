@@ -72,6 +72,8 @@ pub struct Preferences {
     pub agents: Vec<Preference> = []
     pub chosen: Agent = .Claude
     pub lawyer: Lawyer = Lawyer {}
+    /// The lawyer's firm on Google Maps, once it's been picked.
+    pub firm: Firm = Firm {}
 }
 
 /// The lawyer using the app, who's named in the papers written for a court.
@@ -148,6 +150,7 @@ pub fn json_text(v: std.json.Value, path: [str]) -> str {
     match v {
         .Str { value } => if path.len() == 0 { value.clone() } else { "" }
         .Bool { value } => if path.len() == 0 && value { "true" } else { "" }
+        .Number { value } => if path.len() == 0 { value.text.clone() } else { "" }
         .Object { keys, values } => {
             if path.len() == 0 { return "" }
             for i in 0..keys.len() { if keys[i] == path[0] { return json_text(values[i], path[1..path.len()]) } }
@@ -155,6 +158,18 @@ pub fn json_text(v: std.json.Value, path: [str]) -> str {
         }
         _ => ""
     }
+}
+
+/// The items of the list called `key` in a JSON object.
+pub fn json_list(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != key { continue }
+            if values[i] is .List { items } { for k in 0..items.len() { out.push(items[k].clone()) } }
+        }
+    }
+    out
 }
 
 pub fn read_json(text: str) -> std.json.Value { try { std.json.decode<std.json.Value>(text)? } catch { _ => .Null } }

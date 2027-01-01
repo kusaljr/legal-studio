@@ -13,6 +13,7 @@ const SIDE: u32 = 0xF9F9FB
 /// The header, and the one button on a page that matters most.
 const CLOTH: u32 = 0xA3162E
 const CLOTH_DARK: u32 = 0x85101F
+const CLOTH_DARKER: u32 = 0x6E0B18
 const MARIGOLD: u32 = 0xF2B233
 
 /// Numbers and names that open something.

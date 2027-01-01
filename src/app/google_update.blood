@@ -1,0 +1,26 @@
+/// How the lawyer's firm on Google is picked and kept.
+namespace legal_blood
+
+fn use_firm(mut s: State) {
+    if s.google.seen is .Some(firm) && !s.google.reading {
+        s.google.job = .Read { firm: firm.clone() }
+        s.google.reading = true
+    }
+}
+
+/// Keeps the firm once its preview has arrived, or what its address said if there was none.
+fn keep_firm(mut s: State, firm: Firm) {
+    s.preferences.firm = firm.clone()
+    s.preferences_changed = true
+    s.google.reading = false
+    s.google.seen = .None
+    s.google.has_photo = false
+    s.google.draw_photo = true
+}
+
+fn unlink_firm(mut s: State) {
+    s.preferences.firm = Firm {}
+    s.preferences_changed = true
+    s.google.has_photo = false
+    s.google.job = .Forget
+}

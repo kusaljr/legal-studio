@@ -160,6 +160,7 @@ fn chore_work(mut s: State, store: Store, host: u64, folder: str) needs { std.sy
                 PageHost.save()
                 PageHost.open(path)
             }
+            .Share { link } => PageHost.share(host, link)
             .Format { command } => PageHost.format(command)
         }
     }
@@ -186,12 +187,49 @@ fn check_work(mut s: State, mut checker: Checker) -> Vec<Msg> needs { std.sys.Pr
     out
 }
 
+/// Follows the lawyer on Google Maps, and fetches the preview of the firm they picked. Its photo lands
+/// in `folder` first.
+fn google_work(mut s: State, store: Store, folder: str) -> Option<Msg> needs { std.sys.Fs, PageHost } {
+    let photo = "$folder/firm-photo"
+    match s.google.job {
+        .Read { firm } => {
+            PageHost.preview_start(firm.page(), photo)
+            s.google.job = .Reading { firm: firm.clone() }
+            .None
+        }
+        .Reading { firm } => {
+            let said = written(MOST_ADDRESS, |mut out| PageHost.preview_title(mut out))
+            if said.is_empty() { return .None }
+            let whole = with_preview(firm, said[1..said.len()])
+            store.keep_firm_photo(photo)
+            s.google.job = .Idle
+            .Some(.KeepFirm { firm: move whole })
+        }
+        .Forget => {
+            s.google.job = .Idle
+            store.drop_firm_photo()
+            .None
+        }
+        .Idle => {
+            if !s.shows_maps() { return .None }
+            let address = written(MOST_ADDRESS, |mut out| PageHost.maps_address(mut out))
+            if address == "!" { return .Some(.MapsOffline { offline: true }) }
+            let seen = firm_at(address)
+            if seen == s.google.seen { .None } else { .Some(.SeeFirm { firm: move seen }) }
+        }
+    }
+}
+
+/// Room for an address on Google Maps, which can hold a whole search.
+const MOST_ADDRESS: u64 = 16384
+
 /// Opens Terminal for an agent's own sign-in, or the browser on its maker's page.
 fn visit_work(mut s: State, checker: Checker, folder: str) needs { std.sys.Process, std.sys.Fs } {
     let visit = s.visit ?? return
     s.visit = .None
     let target = match visit {
         .Install { agent } => agent.install_page()
+        .Firm => if s.has_firm() { s.preferences.firm.page() } else { return }
         .SignIn { agent } => {
             let script = "$folder/Sign in to ${agent.label()}.command"
             let text = sign_in_script(checker.path, agent)

@@ -20,6 +20,13 @@ extern service PageHost {
     fn trash(path: [u8]) -> u64 = "legal_trash"
     fn reveal(path: [u8]) = "legal_reveal"
     fn open(path: [u8]) = "legal_open"
+    fn maps_show(host: u64, x: f64, y: f64, w: f64, h: f64) = "legal_maps_show"
+    fn maps_hide() = "legal_maps_hide"
+    fn maps_address(mut out: [u8]) -> u64 = "legal_maps_address"
+    fn preview_start(link: [u8], photo: [u8]) = "legal_preview_start"
+    fn preview_title(mut out: [u8]) -> u64 = "legal_preview_title"
+    fn preview_stop() = "legal_preview_stop"
+    fn share(host: u64, link: [u8]) = "legal_share"
     fn today(mut out: [u8]) -> u64 = "legal_today"
     fn phone_start(folder: [u8], shared: [u8], title: [u8], client: u64, mut out: [u8]) -> u64 = "legal_phone_start"
     fn phone_stop() = "legal_phone_stop"
@@ -79,6 +86,12 @@ fn place_page(s: State, store: Store, host: u64, info: ui.WindowInfo) needs { Pa
     } else {
         PageHost.hide()
     }
+    if s.shows_maps() {
+        let at = maps_rect(info.w, info.h)
+        PageHost.maps_show(host, at.x.to_f64(), at.y.to_f64(), at.w.to_f64(), at.h.to_f64())
+    } else {
+        PageHost.maps_hide()
+    }
     PageHost.cover(if s.is_covered() { 1 } else { 0 })
 }
 
@@ -101,6 +114,28 @@ fn thumb_work(mut s: State, store: Store, mut w: ui.Window) needs { ui.WindowHos
     let texels: [u8] = rgba.view_of_mut()
     let drawn = PageHost.thumbnail(store.file_path(client, name), THUMB_PX_W, THUMB_PX_H, mut texels) == 1
     s.thumbs.push(Thumb { client, name, image: if drawn { w.replace_image(old, rgba, THUMB_PX_W, THUMB_PX_H) } else { .none() } })
+}
+
+/// A firm's photo fills this many pixels, twice the largest size it's drawn at.
+const FIRM_PX_W: u64 = 800
+const FIRM_PX_H: u64 = 448
+
+/// Draws the firm's photo, if it has one.
+fn upload_firm_photo(mut s: State, store: Store, mut w: ui.Window) needs { ui.WindowHost, PageHost } {
+    s.google.draw_photo = false
+    if !s.has_firm() { return }
+    let rgba = std.Vec.filled(FIRM_PX_W * FIRM_PX_H * 4, 0)
+    let texels: [u8] = rgba.view_of_mut()
+    s.google.has_photo = PageHost.thumbnail(store.firm_photo(), FIRM_PX_W, FIRM_PX_H, mut texels) == 1
+    if s.google.has_photo { s.google.photo = w.replace_image(s.google.photo, rgba, FIRM_PX_W, FIRM_PX_H) }
+}
+
+/// Draws the QR code for the firm's reviews.
+fn upload_review_code(mut s: State, mut w: ui.Window) needs { ui.WindowHost, PageHost } {
+    s.google.coded = s.review_link()
+    let rgba = std.Vec.filled(CODE_PX * CODE_PX * 4, 0)
+    let texels: [u8] = rgba.view_of_mut()
+    if PageHost.qr(s.google.coded, CODE_PX, mut texels) == 1 { s.google.code = w.replace_image(s.google.code, rgba, CODE_PX, CODE_PX) }
 }
 
 const CODE_PX: u64 = 480

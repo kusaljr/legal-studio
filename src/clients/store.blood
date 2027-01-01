@@ -85,6 +85,18 @@ pub fn Store.write_preferences(s: Store, p: Preferences) -> bool needs { std.sys
     } catch { _ => false }
 }
 
+pub fn Store.firm_photo(s: Store) -> str { "${s.folder}/firm.jpg" }
+
+/// Moves the firm's photo in from `from`, or leaves the firm without one.
+pub fn Store.keep_firm_photo(s: Store, from: str) needs { std.sys.Fs } {
+    s.drop_firm_photo()
+    std.sys.Fs.make_dir_all(s.folder) ?? ()
+    let _ = std.sys.Fs.copy_file(from, s.firm_photo()) ?? 0
+    std.sys.Fs.remove(from) ?? ()
+}
+
+pub fn Store.drop_firm_photo(s: Store) needs { std.sys.Fs } { std.sys.Fs.remove(s.firm_photo()) ?? () }
+
 /// A plain name for a case's judgment, whatever letters its number has.
 pub fn judgment_name(court: str, number: str, extension: str) -> str {
     let out = "$court-"

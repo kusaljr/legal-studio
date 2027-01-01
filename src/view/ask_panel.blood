@@ -26,7 +26,7 @@ fn ask_panel(s: State, w: f32, mut v: ui.View<Msg>) {
         if is_out_of_reach(s, agent) {
             v.row("login", ui.Box { w: .Fill, gap: 12.0, align: .Center, style: inset }) { mut v =>
                 write(mut v, "text", "${agent.label()} is ${if a.login is .Missing { "not installed" } else { "signed out" }}", 13.5, ui.FACE_REGULAR, RED)
-                outline_button(mut v, "settings", "Settings", .OpenSettings)
+                outline_button(mut v, "settings", "Settings", .ShowTab { tab: .Ai })
             }
             gap(mut v, "after-login", 12.0)
         }

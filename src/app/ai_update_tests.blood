@@ -6,6 +6,7 @@ test "asking leads to the settings until an agent is on" {
     let s = with_open_case()
     send(mut s, .OpenAsk)
     assert s.settings
+    assert s.tab is .Ai
     assert !s.ask.on
     assert s.check_agents
     send(mut s, .SwitchAgent { agent: .Codex })

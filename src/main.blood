@@ -39,6 +39,8 @@ pub fn main() -> u8 {
         defer checker.close()
         let asker = Asker.new(folder.path())
         defer asker.close()
+        defer PageHost.maps_hide()
+        defer PageHost.preview_stop()
         defer PageHost.hide()
         defer PageHost.phone_stop()
         let inbox = "${folder.path()}/phone"
@@ -86,6 +88,7 @@ pub fn main() -> u8 {
             }
             for msg in move check_work(mut s, mut checker) { let _ = r.send(mut s, Win.Main, move msg, on) }
             for news in move ask_work(mut s, mut asker, checker, store) { let _ = r.send(mut s, Win.Main, .Heard { news: move news }, on) }
+            if google_work(mut s, store, folder.path()) is .Some(msg) { let _ = r.send(mut s, Win.Main, msg.clone(), on) }
             visit_work(mut s, checker, folder.path())
             if !s.copied.is_empty() {
                 let _ = r.with_window(Win.Main, |mut w| { let _ = w.clipboard_write(s.copied) })
@@ -98,6 +101,12 @@ pub fn main() -> u8 {
             let code = s.phone.on && !s.phone.drawn && !s.phone.address.is_empty()
             if code || s.next_thumb().is_some() {
                 let _ = r.with_window(Win.Main, |mut w| { if code { upload_code(mut s, mut w) } else { thumb_work(mut s, store, mut w) } })
+            }
+            if s.google.draw_photo || s.needs_review_code() {
+                let _ = r.with_window(Win.Main, |mut w| {
+                    if s.google.draw_photo { upload_firm_photo(mut s, store, mut w) }
+                    if s.needs_review_code() { upload_review_code(mut s, mut w) }
+                })
             }
             place_page(s, store, r.window_handle(Win.Main), r.window(Win.Main) ?? ui.WindowInfo {})
         }

@@ -9,7 +9,13 @@ fn open_settings(mut s: State) {
     s.picker = false
     s.picking = .None
     for field in lawyer_fields() { s.lawyer[field.place()].set(s.preferences.lawyer.part(field)) }
+    s.google.offline = false
     check_agents(mut s)
+}
+
+fn show_tab(mut s: State, tab: SettingsTab) {
+    s.tab = tab
+    if !s.settings { open_settings(mut s) }
 }
 
 fn edit_lawyer(mut s: State, field: LawyerField, move change: ui.FieldChange) {
@@ -53,7 +59,7 @@ fn subject(s: State) -> Option<About> {
 /// Opens the panel for what's on screen, or the settings if no agent is on yet.
 fn open_ask(mut s: State) {
     let about = subject(s) ?? return
-    let agent = s.preferences.active() ?? return open_settings(mut s)
+    let agent = s.preferences.active() ?? return show_tab(mut s, .Ai)
     if s.agents[s.agent(agent)].login is .Unchecked { check_agents(mut s) }
     if s.ask.about != about { s.ask.draft.set("") }
     s.ask.on = true

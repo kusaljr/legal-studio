@@ -1,0 +1,128 @@
+/// The lawyer's firm on Google: picking it in the settings, and the code a client scans to review it.
+namespace legal_blood
+
+/// A firm's photo is always this shape.
+const PHOTO_SHAPE: f32 = 0.56
+
+const FIND_H: f32 = 64.0
+
+/// Where Google Maps goes in a window of this size, in points from its top left.
+pub fn maps_rect(window_w: f32, window_h: f32) -> ui.Rect {
+    let y = HEADER_H + CORD + FIND_H
+    ui.Rect.new(TABS_W + 1.0, y, std.num.max(window_w - TABS_W - 1.0, 0.0), std.num.max(window_h - y, 0.0))
+}
+
+/// The bar over Google Maps, with the firm it's open at. The rest of the space is left to the map.
+fn find_firm(s: State, mut v: ui.View<Msg>) {
+    v.col("find", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let inset = v.style(ui.Style { pad: ui.Insets { left: TABS_GAP, top: 0.0, right: EDGE, bottom: 0.0 } })
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: FIND_H - 1.0 }, gap: 16.0, align: .Center, style: inset }) { mut v =>
+            title(mut v, "title", "Find your firm", 22.0)
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            if s.google.seen is .Some(firm) && !s.google.reading {
+                let st = v.style(ui.Style { font: font_for(firm.name, 14.5, ui.FACE_MEDIUM), color: .Some(rgb(INK)), text_align: .Some(.Right) })
+                v.text_box("name", firm.name, .Fixed { pt: std.num.min(v.measure_text(firm.name, font_for(firm.name, 14.5, ui.FACE_MEDIUM)) + 2.0, 320.0) }, .Fixed { pt: 22.0 }, st)
+                main_button(mut v, "use", "Use this firm", 130.0, .UseFirm)
+            }
+        }
+        rule(mut v, "rule")
+        v.col("space", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center }) { mut v =>
+            if s.google.offline {
+                write(mut v, "offline", "Couldn't reach Google Maps", 14.0, ui.FACE_REGULAR, RED)
+                outline_button(mut v, "again", "Try again", .MapsOffline { offline: false })
+            } else {
+                ui.kit.spinner(mut v, "busy", 20.0, rgb(MUTED))
+            }
+        }
+    }
+}
+
+/// Google asks for its name, written just like this, beside anything that comes from it.
+fn google_maps(mut v: ui.View<Msg>) {
+    v.row("google", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center }) { mut v => write(mut v, "maps", "Google Maps", 12.0, ui.FACE_REGULAR, 0x5E5E5E) }
+}
+
+const FIRM_PHOTO_W: f32 = 264.0
+
+fn google_lines(s: State, room: f32, mut v: ui.View<Msg>) {
+    let firm = s.preferences.firm
+    settings_head(mut v, "Google Business", room, |_| {})
+    rule(mut v, "rule")
+    gap(mut v, "above", 18.0)
+    v.row("firm", ui.Box { w: .Fill, gap: 24.0 }) { mut v =>
+        if s.google.has_photo { firm_photo(s, FIRM_PHOTO_W, mut v) }
+        let line = if s.google.has_photo { room - FIRM_PHOTO_W - 24.0 } else { room }
+        v.col("facts", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+            one_line(mut v, "name", firm.name, 17.0, ui.FACE_SEMIBOLD, INK, 25.0)
+            if !firm.address.is_empty() { write_long(mut v, "address", firm.address, 14.0, MUTED, line) }
+            google_maps(mut v)
+            gap(mut v, "space", 6.0)
+            v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                symbol_button(mut v, "review", "qrcode", "Share review", 0xFFFFFF, 160.0, .OpenReview, true)
+                outline_button(mut v, "maps", "Open", .OpenFirm)
+                outline_button(mut v, "unlink", "Change", .UnlinkFirm)
+            }
+        }
+    }
+}
+
+fn firm_photo(s: State, w: f32, mut v: ui.View<Msg>) {
+    let round = v.style(ui.Style { radius: 10.0, clip_children: true })
+    v.stack("frame", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: w * PHOTO_SHAPE }, style: round }) { mut v => v.image("photo", ui.Size { w, h: w * PHOTO_SHAPE }, s.google.photo) }
+}
+
+/// The button in the header for sharing the firm's review page, or for picking the firm first.
+fn share_button(s: State, mut v: ui.View<Msg>) {
+    let label = "Share review"
+    let w = v.measure_text(label, ui.Font.sized(13.5, ui.FACE_MEDIUM)) + 50.0
+    v.stack("review", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 38.0 } }) { mut v =>
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(CLOTH_DARK)), hover_bg: .Some(rgb(CLOTH_DARKER)), pressed_bg: .Some(rgb(CLOTH_DARKER)), radius: CORNER })
+        v.button_box("go", label, .Fill, .Fill, hit, if s.has_firm() { .OpenReview } else { .ShowTab { tab: .Google } })
+        let inset = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
+        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, style: inset }) { mut v =>
+            v.decorative()
+            v.system_symbol("code", "qrcode", 17.0, 14.0, ui.FACE_MEDIUM, .Color { color: rgb(0xFFFFFF) })
+            write(mut v, "text", label, 13.5, ui.FACE_MEDIUM, 0xFFFFFF)
+        }
+    }
+}
+
+const REVIEW_CODE: f32 = 264.0
+const REVIEW_SIDE: f32 = 360.0
+
+/// The code for reviews over everything else, turned to the client: the firm on one side and the code
+/// on the other.
+fn review_layer(s: State, mut v: ui.View<Msg>) {
+    let firm = s.preferences.firm
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.28)) })
+    v.stack("review", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseReview)
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let card = v.style(ui.Style {
+                bg: .Some(rgb(0xFFFFFF)), radius: 16.0, shadow_blur: 36.0, shadow_dy: 12.0, shadow_alpha: 0.24, pad: ui.Insets.all(32.0)
+            })
+            v.row("card", ui.Box { w: .Hug, gap: 40.0, align: .Center, style: card }) { mut v =>
+                v.col("firm", ui.Box { w: .Fixed { pt: REVIEW_SIDE } }) { mut v =>
+                    if s.google.has_photo {
+                        firm_photo(s, REVIEW_SIDE, mut v)
+                        gap(mut v, "g1", 16.0)
+                    }
+                    let big = v.style(ui.Style { font: ui.Font.sized(24.0, NEPALI_FACE + ui.FACE_SEMIBOLD), color: .Some(rgb(INK)) })
+                    v.text_box("name", firm.name, .Fill, .Fixed { pt: 36.0 }, big)
+                    if !firm.address.is_empty() { write_long(mut v, "address", firm.address, 13.5, MUTED, REVIEW_SIDE) }
+                    google_maps(mut v)
+                }
+                v.col("scan", ui.Box { w: .Fixed { pt: REVIEW_CODE }, gap: 18.0, align: .Center }) { mut v =>
+                    title(mut v, "ask", "Review us on Google", 20.0)
+                    v.image("code", ui.Size { w: REVIEW_CODE, h: REVIEW_CODE }, s.google.code)
+                    v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        symbol_button(mut v, "share", "square.and.arrow.up", "Share", 0xFFFFFF, 120.0, .Do { chore: .Share { link: s.review_link() } }, true)
+                        outline_button(mut v, "copy", "Copy link", .Copy { text: s.review_link() })
+                        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+                        outline_button(mut v, "close", "Done", .CloseReview)
+                    }
+                }
+            }
+        }
+    }
+}

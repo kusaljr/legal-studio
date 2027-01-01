@@ -1,0 +1,85 @@
+/// The lawyer's firm on Google Maps, as its links describe it.
+namespace legal_blood
+
+/// A firm picked on Google Maps.
+@derive(Eq, std.Json)
+pub struct Firm {
+    /// Google's own number for it, such as `0x39eb19af2e3e81ab:0xd88e7df89e40765`.
+    @std.Json(omit_empty) pub id: str = ""
+    @std.Json(omit_empty) pub name: str = ""
+    @std.Json(omit_empty) pub address: str = ""
+}
+
+/// The firm whose page on Google Maps has this address, or `None` if it's any other page.
+pub fn firm_at(address: str) -> Option<Firm> {
+    let start = "/maps/place/"
+    let from = find_text(address, start, 0) ?? return .None
+    let rest = address[from + start.len()..address.len()]
+    // A place can come after the street it's on. It's the last one that's open.
+    let id = ""
+    let at: u64 = 0
+    while find_text(rest, "!1s0x", at) is .Some(i) {
+        let end = i + 3
+        while end < rest.len() && rest.byte(end) != '!' && rest.byte(end) != '?' && rest.byte(end) != '/' { end += 1 }
+        if is_firm_id(rest[i + 3..end]) { id = rest[i + 3..end].clone() }
+        at = end
+    }
+    if id.is_empty() { return .None }
+    let end = find_text(rest, "/", 0) ?? return .None
+    let name = plain_part(rest[0..end])
+    if name.is_empty() { .None } else { .Some(Firm { id, name }) }
+}
+
+fn find_text(text: str, what: str, from: u64) -> Option<u64> { try { .Some(text.find_from(what, from)?) } catch { _ => .None } }
+
+/// True for two hexadecimal numbers with a colon between them.
+pub fn is_firm_id(id: str) -> bool {
+    let parts = id.split(":")
+    if parts.len() != 2 { return false }
+    for part in parts {
+        if part.len() < 3 || part.len() > 18 || !part.starts_with("0x") { return false }
+        for i in 2..part.len() { if hex_value(part.byte(i)).is_none() { return false } }
+    }
+    true
+}
+
+fn hex_value(b: u8) -> Option<u8> {
+    let c = lower(b)
+    if is_digit(c) { return .Some(c - '0') }
+    if c >= 'a' && c <= 'f' { .Some(c - 'a' + 10) } else { .None }
+}
+
+/// A part of an address as it reads, with `+` and `%20` as spaces.
+pub fn plain_part(part: str) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < part.len() {
+        let b = part.byte(i)
+        if b == '%' && i + 2 < part.len() && hex_value(part.byte(i + 1)) is .Some(high) && hex_value(part.byte(i + 2)) is .Some(low) {
+            out.push(high * 16 + low)
+            i += 3
+            continue
+        }
+        out.push(if b == '+' { ' ' } else { b })
+        i += 1
+    }
+    std.text.from_utf8_lossy(out.view_of()).trim().clone()
+}
+
+/// The firm with what its preview adds. Google titles that with the name, a dot and the address.
+pub fn with_preview(firm: Firm, title: str) -> Firm {
+    let out = firm.clone()
+    let dot = " · "
+    if find_text(title, dot, 0) is .Some(i) {
+        out.name = title[0..i].trim().clone()
+        out.address = title[i + dot.len()..title.len()].trim().clone()
+    }
+    if out.name.is_empty() { out.name = firm.name.clone() }
+    out
+}
+
+/// Its page on Google Maps.
+pub fn Firm.page(f: Firm) -> str { "https://www.google.com/maps/place//data=!4m2!3m1!1s${f.id}" }
+
+/// The same page with the window for writing a review open.
+pub fn Firm.review_page(f: Firm) -> str { "https://www.google.com/maps/place//data=!4m3!3m2!1s${f.id}!12e1" }

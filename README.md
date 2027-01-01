@@ -19,9 +19,11 @@ mac/bundle.sh                          # make "build/Legal Blood.app"
 | `src/courts/` | The list of courts, the requests to their websites and reading the replies |
 | `src/clients/` | The clients, their saved cases and files, and keeping them on disk |
 | `src/ai/` | Finding and asking Claude Code, Codex and Antigravity, the court forms (`forms`), and turning an answer into a page (`draft`) |
+| `src/google/` | Looking up the lawyer's firm on Google |
 | `src/app/` | What the app knows (`state`), how it changes (`update`) and its outside work (`work`) |
 | `src/view/` | The pages, the search bar, the court list, colors and fonts |
 | `mac/page.m` | Shows a judgment or a file inside the window, edits drafts and prints |
+| `mac/maps.m` | Shows Google Maps inside the window and reads a link's preview |
 | `mac/files.m` | Choosing files, AirDrop, reading the text in them and their pictures |
 | `mac/phone.m` | Shares a client's files with another device over Wi-Fi |
 | `mac/icons/` | The app's icon, and the icons of Codex and Antigravity |
@@ -80,3 +82,16 @@ The icons are the makers' own, drawn unchanged. Codex and Antigravity come from
 Anthropic asks for [written permission](https://www.anthropic.com/legal/trademark-guidelines) to use its
 logo, so the app doesn't include it: it shows the copy that Claude Code's VS Code extension put on the Mac,
 or a plain symbol if there isn't one.
+
+## Google Business
+
+Settings → Google Business opens Google Maps inside the window. The lawyer searches for the firm, clicks it and
+presses "Use this firm". There is no key, billing or sign-in.
+
+- The app reads only the map's address, which holds the place's name and id. It doesn't read the page.
+- The firm's address and photo come from the link's preview, the same one Messages shows.
+- "Share review" at the top of the window shows clients a code that opens Google's page for writing a review,
+  and sends its link through the Mac's share menu. Google asks the client to sign in before they write one.
+- The map can't leave Google Maps.
+
+The firm is kept in `settings.json` with the other settings, and its photo in `firm.jpg` beside it. "Change" removes both.
