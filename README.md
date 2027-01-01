@@ -1,6 +1,6 @@
-# Legal Blood
+# Legal Studio
 
-Legal Blood is a Mac workspace for lawyers in Nepal. Search court decisions, keep client work together, prepare legal documents with an AI assistant, and share client files with nearby devices.
+Legal Studio is a Mac workspace for lawyers in Nepal. Search court decisions, keep client work together, prepare legal documents with an AI assistant, and share client files with nearby devices.
 
 ## Find court decisions
 

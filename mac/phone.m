@@ -31,7 +31,7 @@ static atomic_int visitors, phones, receiving;
 
 static NSString *const page =
     @"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'>"
-     "<title>Legal Blood</title><style>*{box-sizing:border-box}body{margin:0;font:17px -apple-system,system-ui,sans-serif;color:#1f1f1f;background:#fff}"
+     "<title>Legal Studio</title><style>*{box-sizing:border-box}body{margin:0;font:17px -apple-system,system-ui,sans-serif;color:#1f1f1f;background:#fff}"
      "header{background:#a3162e;border-bottom:3px solid #f2b233;color:#fff;padding:22px 20px;font-size:22px;font-weight:600;overflow-wrap:anywhere}"
      "main{padding:20px;padding-bottom:calc(20px + env(safe-area-inset-bottom))}label{display:block;background:#a3162e;color:#fff;text-align:center;"
      "font-weight:600;padding:17px;border-radius:12px;margin-bottom:12px}label.two{background:#fff;color:#1f1f1f;border:1px solid #d3d3da}"
@@ -187,7 +187,7 @@ static void serve(int fd, PhoneLink *link) {
     if (steps.count < 2 || !same(steps[1], link.key) || atomic_load(&open_number) != link.number) return answer(fd, "404 Not Found", @"");
     if ([ask[0] isEqualToString:@"GET"] && steps.count == 2) {
         atomic_store(&phones, 1);
-        NSString *title = link.title.length ? link.title : @"Legal Blood";
+        NSString *title = link.title.length ? link.title : @"Legal Studio";
         title = [[title stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"] stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
         return answer(fd, "200 OK", [NSString stringWithFormat:page, title]);
     }

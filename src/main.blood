@@ -57,9 +57,9 @@ pub fn main() -> u8 {
             mut s,
             |s, mut shell| {
                 if measured {
-                    shell.window_with(Win.Main, "Legal Blood", window_spec(area, true))
+                    shell.window_with(Win.Main, "Legal Studio", window_spec(area, true))
                 } else {
-                    shell.window_with(Win.Probe, "Legal Blood", window_spec(area, false))
+                    shell.window_with(Win.Probe, "Legal Studio", window_spec(area, false))
                 }
                 if s.is_waiting() || !checker.is_done() { shell.every("poll", std.time.millis(80), .Tick) }
             },
