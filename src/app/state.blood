@@ -152,6 +152,9 @@ pub struct AskPanel {
     pub fresh: bool = false
     /// True while the chats about the same subject are listed.
     pub list: bool = false
+    /// True while the chat stays at its end as it grows, and where that end was.
+    pub follows: bool = true
+    pub end: f32 = 0.0
     /// The listed chat that's about to be deleted.
     pub deleting: Option<u64> = .None
 }

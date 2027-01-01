@@ -38,6 +38,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
         if s.can_ask() { chat_layer(s, mut v) }
         if s.drag.on { drag_layer(s, mut v) }
         if s.ask.models && s.is_chatting() { models_layer(s, mut v) }
+        if s.ask.list && s.is_chatting() { chats_layer(s, mut v) }
         if s.picker { picker_layer(s, mut v) }
         if s.google.menu { firm_menu_layer(s, mut v) }
         if s.is_editing() { details_layer(s, mut v) }

@@ -146,7 +146,7 @@ test "an agent is set up in the settings and asked beside the case" {
     click(mut w, mut h, mut sh, chat_button_id())
     assert w.rect_of(ask_field()).is_some()
     chat_is_in_place(w, h.state, 1060.0, 560.0)
-    let pick = chat_card().child("empty").index(0).child("pick").child("go")
+    let pick = chat_card().child("empty").index(0).child("first").child("go")
     click(mut w, mut h, mut sh, pick)
     assert h.state.ask.draft.value == suggestions(h.state)[0]
     h.state.ask.draft.set("when?")
@@ -294,4 +294,84 @@ test "the model is chosen under the question" {
         click(mut w, mut h, mut sh, model_list().child("more").child("settings").child("go"))
         assert h.state.settings && h.state.tab is .Ai && !h.state.ask.models
     }
+}
+
+test "a chat opens at its end and stays there while it grows, until it's scrolled up" {
+    let w = ui.Scene.open<Msg>(65536, 1060.0, 560.0)
+    let h = Harness { state: with_files() }
+    let sh = ui.FakeShell {}
+    send(mut h.state, .SwitchAgent { agent: .Claude })
+    let turns: Vec<Turn> = []
+    for i in 0u64..6 { turns.push(Turn { question: "question $i", agent: .Claude, answer: "one\ntwo\nthree\nfour" }) }
+    h.state.chats = [Chat { client: 1, turns: move turns }, Chat { client: 1, turns: [Turn { question: "other", agent: .Claude, answer: "x" }], used: 1 }]
+    send(mut h.state, .OpenAsk)
+    send(mut h.state, .PickChat { chat: 0 })
+    frame(mut w, h, mut sh)
+    let .Some(id) = chat_scroll(h.state) else { assert false; return }
+    assert follow_chat(mut h.state, mut w, id)
+    let end = w.scroll_of(id)
+    assert end > 100.0
+    assert !follow_chat(mut h.state, mut w, id)
+    h.state.chats[0].turns.push(Turn { question: "more", agent: .Claude, answer: "a\nb\nc" })
+    frame(mut w, h, mut sh)
+    assert follow_chat(mut h.state, mut w, id)
+    assert w.scroll_of(id) > end + 50.0
+    let .Some(at) = w.rect_of(id) else { assert false; return }
+    w.input(mut h, .Wheel { x: at.x + 50.0, y: at.y + 50.0, dy: -60.0 })
+    frame(mut w, h, mut sh)
+    let up = w.scroll_of(id)
+    assert !follow_chat(mut h.state, mut w, id) && w.scroll_of(id) == up && !h.state.ask.follows
+    h.state.chats[0].turns.push(Turn { question: "again", agent: .Claude, answer: "a" })
+    frame(mut w, h, mut sh)
+    assert !follow_chat(mut h.state, mut w, id) && w.scroll_of(id) == up
+    w.input(mut h, .Wheel { x: at.x + 50.0, y: at.y + 50.0, dy: 9000.0 })
+    let _ = follow_chat(mut h.state, mut w, id)
+    assert h.state.ask.follows
+    w.input(mut h, .Wheel { x: at.x + 50.0, y: at.y + 50.0, dy: -60.0 })
+    let _ = follow_chat(mut h.state, mut w, id)
+    assert !h.state.ask.follows
+    h.state.ask.draft.set("new")
+    send(mut h.state, .SendQuestion)
+    frame(mut w, h, mut sh)
+    assert follow_chat(mut h.state, mut w, id) && h.state.ask.follows
+}
+
+test "chats are switched and deleted under the client's name" {
+    let w = ui.Scene.open<Msg>(65536, 1060.0, 560.0)
+    let h = Harness { state: with_files() }
+    let sh = ui.FakeShell {}
+    send(mut h.state, .SwitchAgent { agent: .Claude })
+    h.state.chats = [Chat { client: 1, turns: [Turn { question: "a", agent: .Claude, answer: "x" }] }, Chat { client: 1, turns: [Turn { question: "b", agent: .Claude, problem: "Stopped" }], used: 1 }]
+    send(mut h.state, .OpenAsk)
+    frame(mut w, h, mut sh)
+    let who = chat_card().child("head").child("who").child("go")
+    click(mut w, mut h, mut sh, who)
+    assert h.state.ask.list
+    click(mut w, mut h, mut sh, chat_list().child("list").child("all").index(1).child("chat").child("open"))
+    assert h.state.chat() == Option.Some(0u64) && !h.state.ask.list
+    click(mut w, mut h, mut sh, who)
+    click(mut w, mut h, mut sh, chat_list().child("more").child("ask").child("delete").child("go"))
+    click(mut w, mut h, mut sh, chat_list().child("more").child("delete"))
+    assert h.state.chats.len() == 1 && h.state.chat().is_none() && !h.state.ask.list
+    click(mut w, mut h, mut sh, who)
+    click(mut w, mut h, mut sh, chat_list().child("list").child("all").index(0).child("chat").child("open"))
+    let again = chat_card().child("turns-0").index(0).child("trouble").index(0).child("way").child("go")
+    click(mut w, mut h, mut sh, again)
+    assert h.state.ask_job == AskJob.Start { chat: 0 }
+}
+
+test "text is broken between words, and inside one that's too long" {
+    let v = ui.Scene.open<Msg>(1024, 400.0, 400.0).slab.v
+    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    assert broken(mut v, "", font, 100.0).is_empty()
+    let text = "one two three four five six seven eight nine ten"
+    let lines = broken(mut v, text, font, 100.0)
+    assert lines.len() > 2
+    let back = ""
+    for line in lines { back.push("$line ") }
+    assert back.trim() == text
+    let long = broken(mut v, "क".repeat(60), font, 100.0)
+    let whole = ""
+    for line in long { whole.push(line) }
+    assert long.len() > 2 && whole == "क".repeat(60)
 }

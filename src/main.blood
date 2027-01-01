@@ -24,6 +24,18 @@ fn repaint(mut r: ui.app.Runner<Win, Msg>) {
     r.wake_now()
 }
 
+/// Keeps the chat at its end while it grows, unless it was scrolled away from there.
+fn follow_work(mut s: State, mut r: ui.app.Runner<Win, Msg>) {
+    let id = chat_scroll(s) ?? return
+    let slot = r.find_slot(Win.Main) ?? return
+    let moved = false
+    if r.take_slot(slot) is .Some(w) {
+        moved = follow_chat(mut s, mut w.session.scene, id)
+        r.restore_slot(slot, move w)
+    }
+    if moved { repaint(mut r) }
+}
+
 pub fn main() -> u8 {
     provide { ui.WindowHost, std.sys.Host, PageHost } {
         let r = ui.app.Runner.open<Win, Msg>()
@@ -122,6 +134,7 @@ pub fn main() -> u8 {
                 })
                 repaint(mut r)
             }
+            follow_work(mut s, mut r)
             place_page(s, store, r.window_handle(Win.Main), r.window(Win.Main) ?? ui.WindowInfo {})
         }
         PageHost.save()

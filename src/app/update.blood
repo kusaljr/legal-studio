@@ -496,7 +496,7 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClosePhone => close_phone(mut s)
         .Do { chore } => s.chores.push(move chore)
         .EditLawyer { field, change } => edit_lawyer(mut s, field, move change)
-        .FocusAsk => if s.is_chatting() && !s.ask.list { cmds.focus(ask_field()) }
+        .FocusAsk => if s.is_chatting() { cmds.focus(ask_field()) }
         .SeeFirm { firm } => s.google.seen = move firm
         .MapsOffline { offline } => s.google.offline = offline
         .UseFirm => use_firm(mut s)

@@ -142,7 +142,7 @@ fn menu_line(mut v: ui.View<Msg>, key: str, symbol: str, label: str, move msg: M
     v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
         let st = v.style(ui.Style {
             font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(rgb(INK)), bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(HOVER)), pressed_bg: .Some(rgb(LINE))
-            radius: CORNER, pad: ui.Insets { left: 38.0, top: 9.0, right: 10.0, bottom: 8.0 }
+            radius: CORNER, pad: ui.Insets { left: 38.0, top: h / 2.0 - 9.0, right: 10.0, bottom: h / 2.0 - 10.0 }
         })
         v.button_box("go", label, .Fill, .Fill, st, move msg)
         let inset = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 0.0, bottom: 0.0 } })

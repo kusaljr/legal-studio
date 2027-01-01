@@ -2,24 +2,32 @@
 /// bottom right corner of the page, and is a button there until it's opened.
 namespace legal_blood
 
-const CHAT_W: f32 = 440.0
-const CHAT_H: f32 = 680.0
-const CHAT_HEAD: f32 = 56.0
+const CHAT_W: f32 = 480.0
+const CHAT_H: f32 = 740.0
+const CHAT_HEAD: f32 = 64.0
 /// The box for asking, and the space it has with its margins.
-const ASK_H: f32 = 83.0
-const CHAT_LINE: f32 = ASK_H + 24.0
-const CHAT_LOGIN: f32 = 44.0
-const CHAT_PAD: f32 = 18.0
+const ASK_H: f32 = 94.0
+const CHAT_LINE: f32 = ASK_H + ASK_EDGE * 2.0
+const ASK_EDGE: f32 = 12.0
+const ASK_PAD: f32 = 8.0
+const CHAT_NOTICE: f32 = 40.0
+const CHAT_PAD: f32 = 22.0
 /// The space between the chat and the edges of the window.
 const CHAT_EDGE: f32 = 20.0
-const CHAT_ROUND: f32 = 16.0
+const CHAT_ROUND: f32 = 20.0
 
-const CHAT_TEXT_W: f32 = CHAT_W - CHAT_PAD * 2.0 - 10.0
+/// The width for what's said, and its size and the height of its lines.
+const TALK_W: f32 = CHAT_W - CHAT_PAD * 2.0
+const TALK: f32 = 15.5
+const TALK_LINE: f32 = 25.0
 
-const BUBBLE_H: f32 = 46.0
+const BUBBLE_H: f32 = 48.0
 
 /// What the pages leave free at their end, so the button never hides the last line.
 const UNDER_CHAT: f32 = 90.0
+
+/// Behind what the lawyer says.
+const ROSE: u32 = 0xFBEEF0
 
 /// Where the chat or its button is in a window of this size, in points from its top left. It's
 /// only as tall as the suggestions until something has been asked.
@@ -28,18 +36,50 @@ fn chat_rect(s: State, window_w: f32, window_h: f32) -> ui.Rect {
     let h = BUBBLE_H
     if s.is_chatting() {
         w = CHAT_W
-        let most = if s.ask.list { list_h(s) } else if s.chat().is_none() { empty_h(s) } else { CHAT_H }
-        h = std.num.min(most, window_h - HEADER_H - CORD - CHAT_EDGE * 2.0)
+        h = std.num.min(if s.chat().is_none() { empty_h(s) } else { CHAT_H }, window_h - HEADER_H - CORD - CHAT_EDGE * 2.0)
     }
     ui.Rect.new(window_w - CHAT_EDGE - w, window_h - CHAT_EDGE - h, w, h)
 }
 
 fn empty_h(s: State) -> f32 {
-    let login = if notice(s).is_empty() { 0.0 } else { CHAT_LOGIN }
-    CHAT_HEAD + 12.0 + (SUGGESTION_H + SUGGESTION_GAP) * suggestions(s).len().to_f32() - SUGGESTION_GAP + login + CHAT_LINE
+    let rows = (suggestions(s).len() + 1) / 2
+    CHAT_HEAD + (ASK_TILE_H + ASK_TILE_GAP) * rows.to_f32() - ASK_TILE_GAP + 4.0 + (if notice(s).is_empty() { 0.0 } else { CHAT_NOTICE }) + CHAT_LINE
 }
 
 pub fn chat_card() -> ui.Id { ui.key("root").child("chat").child("row").child("card") }
+
+/// The part of the open chat that scrolls.
+pub fn chat_scroll(s: State) -> Option<ui.Id> {
+    if !s.is_chatting() { return .None }
+    .Some(chat_card().child("turns-${s.chat() ?? return .None}"))
+}
+
+/// Scrolls the chat to its end if it was there before it grew. Returns true when it moved.
+fn follow_chat(mut s: State, mut w: ui.Scene<Msg>, id: ui.Id) -> bool {
+    // A list over the chat would take the scrolling.
+    if s.ask.list || s.ask.models || s.is_covered() || s.is_editing() { return false }
+    let size = w.vp()
+    let at = chat_rect(s, size.w, size.h)
+    let before = w.scroll_of(id)
+    roll(mut s, mut w, at, FAR)
+    let end = w.scroll_of(id)
+    if s.ask.follows && before < s.ask.end - 1.0 && end > before + 1.0 { s.ask.follows = false }
+    if end <= before + 1.0 { s.ask.follows = true }
+    s.ask.end = end
+    if !s.ask.follows { roll(mut s, mut w, at, before - end) }
+    w.scroll_of(id) != before
+}
+
+/// Farther than any chat is long.
+const FAR: f32 = 10000000.0
+
+/// Scrolls the chat at its right edge, where there's nothing for the pointer to light up.
+fn roll(mut s: State, mut w: ui.Scene<Msg>, at: ui.Rect, dy: f32) {
+    w.input_with(mut s, .Wheel { x: at.x + at.w - 6.0, y: at.y + CHAT_HEAD + 20.0, dy }, |s, mut v| draw(s, mut v), |mut s, move msg, move cmds| {
+        on(mut s, move msg, mut cmds)
+        cmds
+    })
+}
 
 /// Only what's marked as an overlay here is drawn over a judgment or a file.
 fn chat_layer(s: State, mut v: ui.View<Msg>) {
@@ -87,60 +127,76 @@ fn chat_button(s: State, mut v: ui.View<Msg>) {
 fn chat(s: State, h: f32, mut v: ui.View<Msg>) {
     let agent = s.preferences.active() ?? .Claude
     let card = v.style(ui.Style {
-        overlay: true, blocks_input: true, bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(EDGING)), border_w: 1.0
-        radius: CHAT_ROUND, shadow_blur: 32.0, shadow_dy: 10.0, shadow_alpha: 0.2, clip_children: true
+        overlay: true, blocks_input: true, bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(LINE)), border_w: 1.0
+        radius: CHAT_ROUND, shadow_blur: 44.0, shadow_dy: 14.0, shadow_alpha: 0.2, clip_children: true
     })
     v.col("card", ui.Box { w: .Fixed { pt: CHAT_W }, h: .Fixed { pt: h }, style: card }) { mut v =>
         v.key(.Escape, ui.Mods {}, .CloseAsk)
-        let ends = v.style(ui.Style { pad: ui.Insets { left: CHAT_PAD, top: 0.0, right: 10.0, bottom: 0.0 } })
-        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_HEAD - 1.0 }, gap: 4.0, align: .Center, style: ends }) { mut v =>
-            if s.ask.deleting.is_some() {
-                one_line(mut v, "about", "Delete this chat?", 15.5, ui.FACE_SEMIBOLD, INK, 24.0)
-                outline_button(mut v, "keep", "Cancel", .AskDeleteChat { chat: .None })
-                v.spacer("between", .Fixed { pt: 4.0 }, .Fill)
-                outline_button(mut v, "delete", "Delete", .DeleteChat)
-                v.spacer("end", .Fixed { pt: 4.0 }, .Fill)
-            } else {
-                if s.ask.list { icon_button(mut v, "back", "chevron.left", "Back", .ListChats { on: false }, MUTED, 13.0) }
-                one_line(mut v, "about", about_name(s, s.ask.about), 15.5, ui.FACE_SEMIBOLD, INK, 24.0)
-                if s.ask.list || s.chat().is_some() {
-                    symbol_button(mut v, "new", "plus", "New chat", CLOTH, 120.0, .NewChat)
-                    v.spacer("between", .Fixed { pt: 2.0 }, .Fill)
-                }
-                if !s.ask.list && !s.chats_on(s.ask.about).is_empty() {
-                    icon_button(mut v, "chats", "clock.arrow.circlepath", "Earlier chats", .ListChats { on: true }, if has_news(s) { CLOTH } else { MUTED }, 14.0)
-                }
-                icon_button(mut v, "close", "xmark", "Close", .CloseAsk, MUTED, 13.0)
-            }
-        }
-        rule(mut v, "rule")
-        if s.ask.list {
-            chat_list(s, mut v)
-            return
-        }
-        if s.chat() is .Some(at) { chat_turns(s, at, mut v) } else {
-            let inset = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) })
-            v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: SUGGESTION_GAP, justify: .End, style: inset }) { mut v =>
-                let all = suggestions(s)
-                for i in 0..all.len() { v.col_ix(i, ui.Box { w: .Fill }) { mut v => suggestion(all[i], mut v) } }
-            }
-        }
+        chat_head(s, mut v)
+        if s.chat() is .Some(at) { chat_turns(s, at, mut v) } else { tiles(s, mut v) }
         let said = notice(s)
         if !said.is_empty() {
-            let inset = v.style(ui.Style { pad: ui.Insets { left: CHAT_PAD, top: 8.0, right: 14.0, bottom: 0.0 } })
-            v.row("login", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_LOGIN }, gap: 12.0, align: .Center, style: inset }) { mut v =>
+            let inset = v.style(ui.Style { pad: ui.Insets { left: CHAT_PAD, top: 0.0, right: CHAT_PAD, bottom: 0.0 } })
+            v.row("notice", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_NOTICE }, gap: 10.0, align: .Center, style: inset }) { mut v =>
                 if is_out_of_reach(s, agent) {
-                    one_line(mut v, "text", said, 13.5, ui.FACE_REGULAR, RED, 21.0)
+                    one_line(mut v, "text", said, 14.0, ui.FACE_MEDIUM, RED, 21.0)
                     outline_button(mut v, "settings", "Settings", .ShowTab { tab: .Ai })
                 } else {
                     ui.kit.spinner(mut v, "busy", 14.0, rgb(CLOTH))
-                    one_line(mut v, "text", said, 13.5, ui.FACE_REGULAR, MUTED, 21.0)
-                    write(mut v, "time", elapsed(s), 13.5, ui.FACE_REGULAR, MUTED)
+                    one_line(mut v, "text", said, 14.0, ui.FACE_REGULAR, MUTED, 21.0)
+                    write(mut v, "time", elapsed(s), 14.0, ui.FACE_REGULAR, MUTED)
                 }
             }
         }
-        let line = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+        let line = v.style(ui.Style { pad: ui.Insets.all(ASK_EDGE) })
         v.col("line", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_LINE }, style: line }) { mut v => ask_box(s, agent, mut v) }
+    }
+}
+
+/// Whose chat it is, which opens the list of them.
+fn chat_head(s: State, mut v: ui.View<Msg>) {
+    let ends = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 } })
+    v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_HEAD }, gap: 2.0, align: .Center, style: ends }) { mut v =>
+        let name = about_name(s, s.ask.about)
+        let many = !s.chats_on(s.ask.about).is_empty()
+        let w = std.num.min(v.measure_text(name, font_for(name, 16.0, ui.FACE_SEMIBOLD)) + 52.0 + (if !many { 8.0 } else if has_news(s) { 48.0 } else { 30.0 }), CHAT_W - 110.0)
+        v.stack("who", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 44.0 } }) { mut v =>
+            if many {
+                let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(if s.ask.list { rgb(WASH) } else { ui.Color.clear() }), hover_bg: .Some(rgb(WASH)), pressed_bg: .Some(rgb(LINE)), radius: 12.0 })
+                v.button_box("go", "Chats", .Fill, .Fill, st, .ListChats { on: !s.ask.list })
+                v.describe(if s.ask.list { ui.EXPANDED } else { 0u8 }, "")
+            }
+            let inset = v.style(ui.Style { pad: ui.Insets { left: 7.0, top: 0.0, right: 10.0, bottom: 0.0 } })
+            v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, style: inset }) { mut v =>
+                v.decorative()
+                about_face(s, mut v)
+                one_line(mut v, "name", name, 16.0, ui.FACE_SEMIBOLD, INK, 25.0)
+                if many {
+                    if has_news(s) { dot(mut v) }
+                    v.system_symbol("chevron", "chevron.down", 12.0, 10.0, ui.FACE_SEMIBOLD, .Color { color: rgb(MUTED) })
+                }
+            }
+        }
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        if s.chat().is_some() { icon_button(mut v, "new", "square.and.pencil", "New chat", .NewChat, INK, 16.0) }
+        icon_button(mut v, "close", "xmark", "Close", .CloseAsk, INK, 14.0)
+    }
+}
+
+fn dot(mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(rgb(CLOTH)), radius: 4.0 })
+    v.rect("news", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: st })
+}
+
+/// The client's letter in the color of their file, or a court for a case that isn't saved.
+fn about_face(s: State, mut v: ui.View<Msg>) {
+    if s.client_of(s.ask.about) is .Some(client) && s.book.at(client) is .Some(at) {
+        spine(mut v, s.book.clients[at], 30.0, .Fixed { pt: 30.0 }, 14.0, ui.CornerRadii { tl: 9.0, tr: 9.0, br: 9.0, bl: 9.0 })
+        return
+    }
+    let st = v.style(ui.Style { bg: .Some(rgb(ROSE)), radius: 9.0 })
+    v.col("court", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.system_symbol("icon", "building.columns", 18.0, 14.0, ui.FACE_MEDIUM, .Color { color: rgb(CLOTH) })
     }
 }
 
@@ -150,38 +206,368 @@ fn has_news(s: State) -> bool {
     false
 }
 
-const CHAT_ROW: f32 = 60.0
+const ASK_TILE_H: f32 = 86.0
+const ASK_TILE_GAP: f32 = 10.0
+const ASK_TILE_W: f32 = (CHAT_W - ASK_EDGE * 2.0 - 2.0 - ASK_TILE_GAP) / 2.0
 
-fn list_h(s: State) -> f32 { std.num.min(CHAT_HEAD + 16.0 + CHAT_ROW * s.chats_on(s.ask.about).len().to_f32(), CHAT_H) }
-
-/// The chats about what's on screen, by their first question.
-fn chat_list(s: State, mut v: ui.View<Msg>) {
-    let inset = v.style(ui.Style { pad: ui.Insets.all(8.0) })
-    v.scroll("chats", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.col("all", ui.Box { w: .Fill, style: inset }) { mut v =>
-            let all = s.chats_on(s.ask.about)
-            for i in 0..all.len() { v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: CHAT_ROW }, align: .Center }) { mut v => chat_row(s, all[i], mut v) } }
+/// Questions to start with, two to a line.
+fn tiles(s: State, mut v: ui.View<Msg>) {
+    let inset = v.style(ui.Style { pad: ui.Insets.xy(ASK_EDGE, 0.0) })
+    v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: ASK_TILE_GAP, style: inset }) { mut v =>
+        let all = suggestions(s)
+        for i in 0..(all.len() + 1) / 2 {
+            v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: ASK_TILE_H }, gap: ASK_TILE_GAP }) { mut v =>
+                tile("first", all[i * 2], mut v)
+                if i * 2 + 1 < all.len() { tile("second", all[i * 2 + 1], mut v) }
+            }
         }
     }
 }
 
+fn tile(key: str, text: str, mut v: ui.View<Msg>) {
+    let writes = text.starts_with("Write")
+    v.stack(key, ui.Box { w: .Fixed { pt: ASK_TILE_W }, h: .Fill }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(WASH)), hover_bg: .Some(rgb(HOVER)), pressed_bg: .Some(rgb(LINE)), radius: 14.0 })
+        v.button_box("go", text, .Fill, .Fill, st, .Suggest { text: text.clone() })
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 14.0, top: 12.0, right: 10.0, bottom: 0.0 } })
+        v.col("face", ui.Box { w: .Fill, h: .Fill, gap: 7.0, style: inset }) { mut v =>
+            v.decorative()
+            v.system_symbol("icon", if writes { "square.and.pencil" } else { "text.alignleft" }, 20.0, 16.0, ui.FACE_MEDIUM, .Color { color: rgb(if writes { CLOTH } else { LINK }) })
+            prose(mut v, "text", text, 14.5, INK, ASK_TILE_W - 26.0, 21.0)
+        }
+    }
+}
+
+/// Text broken into lines here, which keeps the Nepali font and room for its vowel signs on every one.
+fn prose(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: u32, room: f32, line: f32) {
+    let font = ui.Font.sized(size, if is_nepali(text) { NEPALI_FACE } else { ui.FACE_REGULAR })
+    let st = v.style(ui.Style { font, color: .Some(rgb(color)) })
+    let lines = broken(mut v, text, font, room)
+    v.col(key, ui.Box { w: .Fill }) { mut v =>
+        for i in 0..lines.len() { v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: line } }) { mut v => v.text_box("line", lines[i], .Fill, .Fill, st) } }
+    }
+}
+
+fn is_nepali(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) == 0xE0 { return true } }
+    false
+}
+
+/// Breaks text between words into lines narrower than `room`.
+fn broken(mut v: ui.View<Msg>, text: str, font: ui.Font, room: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let space = v.measure_text("a a", font) - v.measure_text("aa", font)
+    let now = ""
+    let wide: f32 = 0.0
+    for word in text.trim().split(" ") {
+        if word.is_empty() { continue }
+        let w = v.measure_text(word, font)
+        if !now.is_empty() && wide + space + w > room - 2.0 {
+            out.push(now)
+            now = ""
+            wide = 0.0
+        }
+        if w > room {
+            // One that's wider than the line, such as an address on the web, is cut into parts.
+            let part = ""
+            let most = std.num.max((room / w * word.len().to_f32() * 0.85).to_u64(), 4)
+            let i: u64 = 0
+            while i < word.len() {
+                let end = i + 1
+                while end < word.len() && word.byte(end) >= 0x80 && word.byte(end) < 0xC0 { end += 1 }
+                if part.len() + end - i > most {
+                    out.push(part)
+                    part = ""
+                }
+                part.push(word[i..end])
+                i = end
+            }
+            now = part
+            wide = v.measure_text(now, font)
+            continue
+        }
+        wide = if now.is_empty() { w } else { wide + space + w }
+        now = if now.is_empty() { word.clone() } else { "$now $word" }
+    }
+    if !now.is_empty() { out.push(now) }
+    out
+}
+
+/// How much of a chat's end is set by `prose`, in bytes: what the toolkit can measure at once.
+const MOST_PROSE: u64 = 12000
+
+/// What was said, with the newest at the end.
+fn chat_turns(s: State, at: u64, mut v: ui.View<Msg>) {
+    let turns = s.chats[at].turns
+    let first = turns.len()
+    let size: u64 = 0
+    while first > 0 && size < MOST_PROSE {
+        first -= 1
+        size += turns[first].question.len() + split_answer(turns[first].answer).said.len()
+    }
+    if size > MOST_PROSE && first + 1 < turns.len() { first += 1 }
+    v.scroll("turns-$at", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        gap(mut v, "start", 6.0)
+        let inset = v.style(ui.Style { pad: ui.Insets.xy(CHAT_PAD - 1.0, 0.0) })
+        for i in 0..turns.len() {
+            let last = i + 1 == turns.len()
+            let writing = last && s.answering() == .Some(at)
+            let named = !turns[i].case.is_empty() && (i == 0 || turns[i - 1].case != turns[i].case)
+            v.col_ix(i, ui.Box { w: .Fill, style: inset }) { mut v =>
+                asked(turns[i], named, i >= first, mut v)
+                answered(s, turns[i], writing, last, i >= first, mut v)
+            }
+        }
+    }
+}
+
+fn said(mut v: ui.View<Msg>, key: str, text: str, room: f32, set: bool) {
+    if set { prose(mut v, key, text, TALK, INK, room, TALK_LINE) } else { write_long(mut v, key, text, TALK, INK, room) }
+}
+
+/// The lawyer's question, and the number of the case it was about if it's `named`.
+fn asked(t: Turn, named: bool, set: bool, mut v: ui.View<Msg>) {
+    let most = TALK_W * 0.84
+    let font = ui.Font.sized(TALK, if is_nepali(t.question) { NEPALI_FACE } else { ui.FACE_REGULAR })
+    let w = std.num.min(v.measure_text(t.question, font) + 36.0, most)
+    if named {
+        v.row("case", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 } }) { mut v =>
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            write(mut v, "number", t.case, 12.5, ui.FACE_REGULAR, MUTED)
+        }
+    }
+    v.row("asked", ui.Box { w: .Fill }) { mut v =>
+        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+        let st = v.style(ui.Style { bg: .Some(rgb(ROSE)), radius: 18.0, pad: ui.Insets.xy(16.0, 9.0) })
+        v.col("question", ui.Box { w: .Fixed { pt: w }, style: st }) { mut v => said(mut v, "text", t.question, w - 32.0, set) }
+    }
+    gap(mut v, "after-question", 16.0)
+}
+
+fn answered(s: State, t: Turn, writing: bool, last: bool, set: bool, mut v: ui.View<Msg>) {
+    let w = split_answer(t.answer)
+    let lines = w.said.split("\n")
+    v.col("answer", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        for i in 0..lines.len() {
+            if lines[i].trim().is_empty() { continue }
+            v.col_ix(i, ui.Box { w: .Fill }) { mut v => said(mut v, "text", lines[i], TALK_W, set) }
+        }
+    }
+    if !w.said.trim().is_empty() { gap(mut v, "after-answer", 12.0) }
+    if w.has_document && writing {
+        sheet(w, mut v)
+        gap(mut v, "after-sheet", 16.0)
+    }
+    if w.has_document && !writing && !t.file.is_empty() {
+        document_card(s, t, mut v)
+        gap(mut v, "after-document", 10.0)
+    }
+    if writing { working(s, t.agent, w.has_document, mut v) } else {
+        if !t.problem.is_empty() { trouble(s, t, last, mut v) } else {
+            v.row("by", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 8.0, align: .Center }) { mut v =>
+                agent_icon(s, mut v, t.agent, 16.0)
+                write(mut v, "agent", t.agent.label(), 13.0, ui.FACE_REGULAR, MUTED)
+                v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+                if !w.said.trim().is_empty() { icon_button(mut v, "copy", "doc.on.doc", "Copy answer", .Copy { text: w.said.trim().clone() }, MUTED, 13.0) }
+            }
+        }
+    }
+    gap(mut v, "after", if last { 10.0 } else { 26.0 })
+}
+
+/// After this long the step says that it's still going, in milliseconds.
+const LONG_STEP: u64 = 60000
+
+/// What the agent is doing now, for how long it has been at it, and how far that is.
+fn working(s: State, agent: Agent, document: bool, mut v: ui.View<Msg>) {
+    let p = s.progress
+    // Codex sends its whole answer at once, so there's no telling when it starts on it.
+    let whole = agent is .Codex
+    let long = s.now > p.began + LONG_STEP
+    let text = match p.step {
+        .Starting => "Starting ${agent.label()}"
+        .Reading => if p.file.is_empty() { "Reading the files" } else { "Reading ${plain_name(p.file)}" }
+        .Thinking => if s.now < p.retrying { "Reconnecting to ${agent.label()}" } else if whole { if long { "Still writing" } else { "Writing" } } else if long { "Still thinking" } else { "Thinking" }
+        .Writing => if document { "Writing the document" } else { "Writing the answer" }
+    }
+    v.col("working", ui.Box { w: .Fill, gap: 9.0 }) { mut v =>
+        v.row("now", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 10.0, align: .Center }) { mut v =>
+            agent_icon(s, mut v, agent, 20.0)
+            one_line(mut v, "text", text, 16.0, ui.FACE_SEMIBOLD, INK, 25.0)
+            write(mut v, "time", elapsed(s), 15.5, ui.FACE_MEDIUM, MUTED)
+        }
+        let steps: Vec<str> = []
+        if p.files > 0 || p.step is .Starting | .Reading { steps.push(if p.files < 2 { "Files" } else { "Files ${p.read} of ${p.files}" }) }
+        if !whole { steps.push("Thinking") }
+        steps.push("Writing")
+        let at = match p.step { .Starting | .Reading => 0u64, .Thinking => steps.len() - (if whole { 1u64 } else { 2u64 }), .Writing => steps.len() - 1 }
+        let room = (TALK_W - 8.0 * (steps.len() - 1).to_f32()) / steps.len().to_f32()
+        v.row("steps", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            for i in 0..steps.len() { v.col_ix(i, ui.Box { w: .Fixed { pt: room }, gap: 5.0 }) { mut v => part(s, steps[i], i < at, i == at, room, mut v) } }
+        }
+    }
+}
+
+const PART_H: f32 = 5.0
+
+/// One part of the line that shows how far the work is. A light runs along the one that's going on.
+fn part(s: State, name: str, done: bool, now: bool, room: f32, mut v: ui.View<Msg>) {
+    let back = v.style(ui.Style { bg: .Some(rgb(if done { CLOTH } else if now { 0xF0CDD3 } else { LINE })), radius: PART_H / 2.0, clip_children: true })
+    v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: PART_H }, style: back }) { mut v =>
+        v.decorative()
+        if now {
+            let run = room * 0.4
+            let to = (s.now % 1500).to_f32() / 1500.0 * (room + run) - run
+            let from = std.num.max(to, 0.0)
+            v.spacer("before", .Fixed { pt: from }, .Fill)
+            let light = v.style(ui.Style { bg: .Some(rgb(CLOTH)), radius: PART_H / 2.0 })
+            v.rect("light", ui.Box { w: .Fixed { pt: std.num.max(std.num.min(to + run, room) - from, 0.0) }, h: .Fill, style: light })
+        }
+    }
+    write(mut v, "name", name, 12.5, if now { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if now { INK } else { MUTED })
+}
+
+/// A document that's being written, as the end of its page.
+fn sheet(w: Written, mut v: ui.View<Msg>) {
+    let desk = v.style(ui.Style { bg: .Some(rgb(HOVER)), radius: 14.0, pad: ui.Insets { left: 26.0, top: 20.0, right: 26.0, bottom: 0.0 }, clip_children: true })
+    v.col("sheet", ui.Box { w: .Fill, style: desk }) { mut v =>
+        let paper = v.style(ui.Style { bg: .Some(rgb(0xFFFFFF)), shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.12, pad: ui.Insets { left: 26.0, top: 22.0, right: 26.0, bottom: 18.0 } })
+        v.col("paper", ui.Box { w: .Fill, gap: 7.0, style: paper }) { mut v =>
+            if !w.title.is_empty() {
+                let top = v.style(ui.Style { font: font_for(w.title, 15.0, ui.FACE_SEMIBOLD), color: .Some(rgb(INK)), text_align: .Some(.Center) })
+                v.text_box("title", w.title, .Fill, .Fixed { pt: 27.0 }, top)
+            }
+            let lines = latest_lines(w.body)
+            for i in 0..lines.len() { v.col_ix(i, ui.Box { w: .Fill }) { mut v => prose(mut v, "text", lines[i], 12.5, MUTED, TALK_W - 104.0, 20.0) } }
+        }
+    }
+}
+
+/// The document an answer came with, which opens it.
+fn document_card(s: State, t: Turn, mut v: ui.View<Msg>) {
+    v.stack("document", ui.Box { w: .Fill, h: .Fixed { pt: 84.0 } }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(WASH)), hover_bg: .Some(rgb(HOVER)), pressed_bg: .Some(rgb(LINE)), radius: 14.0 })
+        v.button_box("open", t.file, .Fill, .Fill, st, .OpenDraft { client: t.client, name: t.file.clone() })
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 11.0, top: 0.0, right: 18.0, bottom: 0.0 } })
+        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, style: inset }) { mut v =>
+            v.decorative()
+            file_picture(s, t.client, t.file, 69.0, 62.0, mut v)
+            one_line(mut v, "name", plain_name(t.file), 15.5, ui.FACE_SEMIBOLD, INK, 25.0)
+            write(mut v, "go", "Open", 14.5, ui.FACE_SEMIBOLD, CLOTH)
+        }
+    }
+}
+
+/// Why a question has no answer, or not all of one. The last one can be put again.
+fn trouble(s: State, t: Turn, last: bool, mut v: ui.View<Msg>) {
+    let stopped = t.problem == "Stopped"
+    let back = v.style(ui.Style { bg: .Some(rgb(if stopped { WASH } else { 0xFDF1EC })), radius: 14.0, pad: ui.Insets.xy(16.0, 14.0) })
+    v.col("trouble", ui.Box { w: .Fill, gap: 12.0, style: back }) { mut v =>
+        prose(mut v, "problem", t.problem, 15.0, if stopped { MUTED } else { 0x8E2413 }, TALK_W - 32.0, 23.0)
+        if !last { return }
+        let ways: Vec<Agent> = []
+        if s.preferences.is_on(t.agent) && !is_out_of_reach(s, t.agent) { ways.push(t.agent) }
+        for other in other_agents(s, t.agent) { ways.push(other) }
+        for i in 0..ways.len() { v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 42.0 } }) { mut v => way(s, ways[i], ways[i] == t.agent, mut v) } }
+    }
+}
+
+/// Puts the question again, to the same agent or to another that carries on from here.
+fn way(s: State, agent: Agent, again: bool, mut v: ui.View<Msg>) {
+    let text = if again { "Try again" } else { "Continue with ${agent.label()}" }
+    v.stack("way", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let (back, over) = if again { (CLOTH, CLOTH_DARK) } else { (0xFFFFFFu32, WASH) }
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(back)), hover_bg: .Some(rgb(over)), pressed_bg: .Some(rgb(over)), radius: 12.0 })
+        v.button_box("go", text, .Fill, .Fill, st, .TryAgain { agent })
+        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 9.0, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            if !again { agent_icon(s, mut v, agent, 18.0) }
+            write(mut v, "text", text, 15.0, ui.FACE_SEMIBOLD, if again { 0xFFFFFF } else { INK })
+        }
+    }
+}
+
+const CHAT_ROW: f32 = 44.0
+
+pub fn chat_list() -> ui.Id { ui.key("root").child("chats").child("place").child("row").child("panel") }
+
+/// The chats about what's on screen, under the name they're about.
+fn chats_layer(s: State, mut v: ui.View<Msg>) {
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("chats", ui.Box { w: .Fill, h: .Fill, style: layer }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .ListChats { on: false })
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("away", ui.Box { w: .Fill, h: .Fill, style: clear })
+        v.on_click(.ListChats { on: false })
+        v.decorative()
+        let at = chat_rect(s, v.width(), v.height())
+        let all = s.chats_on(s.ask.about)
+        let more = if s.chat().is_some() { CHAT_ROW + MODELS_PAD * 2.0 + 1.0 } else { 0.0 }
+        let h = std.num.min(CHAT_ROW * (all.len() + 1).to_f32() + MODELS_PAD * 2.0 + 2.0 + more, at.h - CHAT_HEAD - 8.0)
+        v.col("place", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("above", .Fill, .Fixed { pt: at.y + CHAT_HEAD - 6.0 })
+            v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
+                v.spacer("before", .Fixed { pt: at.x + 12.0 }, .Fill)
+                let card = v.style(ui.Style {
+                    overlay: true, blocks_input: true, bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(LINE)), border_w: 1.0
+                    radius: 16.0, shadow_blur: 32.0, shadow_dy: 10.0, shadow_alpha: 0.2, clip_children: true
+                })
+                v.col("panel", ui.Box { w: .Fixed { pt: CHAT_W - 24.0 }, h: .Fill, style: card }) { mut v =>
+                    v.scroll("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        let inset = v.style(ui.Style { pad: ui.Insets.all(MODELS_PAD) })
+                        v.col("all", ui.Box { w: .Fill, style: inset }) { mut v =>
+                            menu_line(mut v, "new", "square.and.pencil", "New chat", .NewChat, CHAT_ROW)
+                            for i in 0..all.len() { v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: CHAT_ROW } }) { mut v => chat_row(s, all[i], mut v) } }
+                        }
+                    }
+                    if s.chat() is .Some(here) {
+                        rule(mut v, "rule")
+                        delete_row(s, here, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A chat by its first question.
 fn chat_row(s: State, at: u64, mut v: ui.View<Msg>) {
     let c = s.chats[at]
     let name = if c.turns.is_empty() { "" } else { c.turns[0].question.clone() }
     let day = if c.turns.is_empty() { "" } else { note_day(c.turns[c.turns.len() - 1].day, s.today) }
-    let doomed = s.ask.deleting == .Some(at)
+    let here = s.chat() == .Some(at)
     v.stack("chat", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(if doomed { rgb(WASH) } else { ui.Color.clear() }), hover_bg: .Some(rgb(WASH)), pressed_bg: .Some(rgb(LINE)), radius: 10.0 })
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(if here { rgb(WASH) } else { ui.Color.clear() }), hover_bg: .Some(rgb(HOVER)), pressed_bg: .Some(rgb(LINE)), radius: 10.0 })
         v.button_box("open", name, .Fill, .Fill, st, .PickChat { chat: at })
-        let inset = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 0.0, right: 4.0, bottom: 0.0 } })
-        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Center, style: inset }) { mut v =>
-            v.col("text", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-                v.decorative()
-                one_line(mut v, "name", name, 14.5, if c.unseen { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, INK, 23.0)
-                if s.answering() == .Some(at) { write(mut v, "state", "Working  ${elapsed(s)}", 12.5, ui.FACE_MEDIUM, CLOTH) } else if c.unseen { write(mut v, "state", "New answer", 12.5, ui.FACE_MEDIUM, CLOTH) } else if !day.is_empty() { write(mut v, "state", day, 12.5, ui.FACE_REGULAR, MUTED) }
+        v.describe(if here { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        let inset = v.style(ui.Style { pad: ui.Insets { left: 12.0, top: 0.0, right: 12.0, bottom: 0.0 } })
+        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, style: inset }) { mut v =>
+            v.decorative()
+            one_line(mut v, "name", name, 14.5, if c.unseen || here { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, INK, 23.0)
+            if s.answering() == .Some(at) { ui.kit.spinner(mut v, "busy", 15.0, rgb(CLOTH)) } else {
+                if !day.is_empty() { write(mut v, "day", day, 13.0, ui.FACE_REGULAR, MUTED) }
+                if c.unseen { dot(mut v) }
             }
-            icon_button(mut v, "delete", "trash", "Delete chat", .AskDeleteChat { chat: .Some(at) }, MUTED, 13.0, LINE)
         }
+    }
+}
+
+/// Deletes the chat that's open, once it's sure.
+fn delete_row(s: State, here: u64, mut v: ui.View<Msg>) {
+    let inset = v.style(ui.Style { pad: ui.Insets.all(MODELS_PAD) })
+    v.row("more", ui.Box { w: .Fill, h: .Fixed { pt: CHAT_ROW + MODELS_PAD * 2.0 }, gap: 8.0, align: .Center, style: inset }) { mut v =>
+        if s.ask.deleting.is_none() {
+            v.col("ask", ui.Box { w: .Fill }) { mut v => menu_line(mut v, "delete", "trash", "Delete this chat", .AskDeleteChat { chat: .Some(here) }, CHAT_ROW) }
+            return
+        }
+        v.spacer("before", .Fixed { pt: 4.0 }, .Fill)
+        one_line(mut v, "sure", "Delete this chat?", 14.5, ui.FACE_SEMIBOLD, INK, 23.0)
+        outline_button(mut v, "keep", "Cancel", .AskDeleteChat { chat: .None })
+        let st = v.style(ui.Style {
+            font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(rgb(0xFFFFFF)), bg: .Some(rgb(RED)), hover_bg: .Some(rgb(0xA32B17)), radius: CORNER, pad: ui.Insets.xy(14.0, 7.0)
+        })
+        v.button_box("delete", "Delete", .Hug, .Fixed { pt: 32.0 }, st, .DeleteChat)
+        v.spacer("after", .Fixed { pt: 2.0 }, .Fill)
     }
 }
 
@@ -207,74 +593,38 @@ fn elapsed(s: State) -> str {
     "${all / 60}:${if all % 60 < 10 { "0" } else { "" }}${all % 60}"
 }
 
-/// The last question stays at the top with its answer under it, and the earlier ones follow. Each
-/// new question starts a fresh list, which puts it in view wherever the last one was scrolled to.
-fn chat_turns(s: State, at: u64, mut v: ui.View<Msg>) {
-    let n = s.chats[at].turns.len()
-    v.scroll("turns-$at-$n", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        gap(mut v, "start", 16.0)
-        let inset = v.style(ui.Style { pad: ui.Insets.xy(CHAT_PAD, 0.0) })
-        for k in 0..n {
-            let i = n - 1 - k
-            let writing = k == 0 && s.answering() == .Some(at)
-            v.col_ix(i, ui.Box { w: .Fill, gap: 8.0, style: inset }) { mut v =>
-                turn(s, s.chats[at].turns[i], writing, CHAT_TEXT_W, mut v)
-                if k == 0 && !writing && !s.chats[at].turns[i].problem.is_empty() { ways_on(s, s.chats[at].turns[i].agent, mut v) }
-                gap(mut v, "after", 18.0)
-            }
-        }
-    }
-    rule(mut v, "under")
-}
-
-const SUGGESTION_H: f32 = 42.0
-const SUGGESTION_GAP: f32 = 8.0
-
-fn suggestion(text: str, mut v: ui.View<Msg>) {
-    v.stack("pick", ui.Box { w: .Fill, h: .Fixed { pt: SUGGESTION_H } }) { mut v =>
-        let st = v.style(ui.Style {
-            font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(rgb(INK)), border: .Some(rgb(LINE)), border_w: 1.0
-            bg: .Some(rgb(0xFFFFFF)), hover_bg: .Some(rgb(WASH)), pressed_bg: .Some(rgb(LINE))
-            radius: 12.0, pad: ui.Insets { left: 42.0, top: 11.0, right: 12.0, bottom: 10.0 }
-        })
-        v.button_box("go", text, .Fill, .Fill, st, .Suggest { text: text.clone() })
-        let inset = v.style(ui.Style { pad: ui.Insets { left: 14.0, top: 0.0, right: 0.0, bottom: 0.0 } })
-        v.row("icon", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }) { mut v =>
-            v.decorative()
-            v.system_symbol("glyph", if text.starts_with("Write") { "square.and.pencil" } else { "text.alignleft" }, 18.0, 14.0, ui.FACE_MEDIUM, .Color { color: rgb(MUTED) })
-        }
-    }
-}
-
 /// The question, with the model it goes to and the button that sends it under it.
 fn ask_box(s: State, agent: Agent, mut v: ui.View<Msg>) {
-    let back = v.style(ui.Style { bg: .Some(rgb(WASH)), radius: 18.0 })
+    let back = v.style(ui.Style { bg: .Some(rgb(0xFFFFFF)), border: .Some(rgb(EDGING)), border_w: 1.0, radius: 20.0 })
     v.col("box", ui.Box { w: .Fill, h: .Fixed { pt: ASK_H }, style: back }) { mut v =>
-        let clear = Option.Some(rgb(WASH))
-        let typing = v.style(ui.Style { bg: clear, hover_bg: clear, pressed_bg: clear, radius: 18.0, pad: ui.Insets { left: 16.0, top: 13.0, right: 16.0, bottom: 7.0 }, color: field_ink(s.ask.draft) })
-        v.text_field("question", "Ask, or have a document written", s.ask.draft, .{
-            h: .Fixed { pt: 42.0 }, font: .Some(font_for(s.ask.draft.value, 14.5, ui.FACE_REGULAR)), style: typing
+        let clear = Option.Some(ui.Color.clear())
+        let typing = v.style(ui.Style { bg: clear, hover_bg: clear, pressed_bg: clear, radius: 18.0, pad: ui.Insets { left: 17.0, top: 14.0, right: 17.0, bottom: 6.0 }, color: field_ink(s.ask.draft) })
+        v.text_field("question", "Ask or write something", s.ask.draft, .{
+            h: .Fixed { pt: ASK_H - SEND - ASK_PAD }, font: .Some(font_for(s.ask.draft.value, TALK, ui.FACE_REGULAR)), style: typing
         }, |move change| .Draft { change: move change })
         v.on_key(.Enter, ui.Mods {}, .SendQuestion)
-        let inset = v.style(ui.Style { pad: ui.Insets { left: 7.0, top: 0.0, right: 7.0, bottom: 7.0 } })
+        let inset = v.style(ui.Style { pad: ui.Insets { left: ASK_PAD, top: 0.0, right: ASK_PAD, bottom: ASK_PAD } })
         v.row("bar", ui.Box { w: .Fill, h: .Fill, align: .Center, style: inset }) { mut v =>
             model_pill(s, agent, mut v)
             v.spacer("push", .Fill, .Fixed { pt: 1.0 })
             let here = is_answering(s) && s.answering() == s.chat()
-            send_button(here, is_answering(s) && !here, mut v)
+            send_button(here, !here && (is_answering(s) || s.ask.draft.value.trim().is_empty()), mut v)
         }
     }
 }
 
-/// It stops the answer when this chat is `busy`, and does nothing while it `waits` for another's.
+const SEND: f32 = 36.0
+
+/// It stops the answer when this chat is `busy`, and is gray while there's nothing to send or
+/// another answer to wait for.
 fn send_button(busy: bool, waits: bool, mut v: ui.View<Msg>) {
-    v.stack("send", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 } }) { mut v =>
-        let (back, over, down) = if waits { (0xC9C9D0u32, 0xC9C9D0u32, 0xC9C9D0u32) } else { (CLOTH, CLOTH_DARK, CLOTH_DARKER) }
-        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(back)), hover_bg: .Some(rgb(over)), pressed_bg: .Some(rgb(down)), radius: 17.0 })
+    v.stack("send", ui.Box { w: .Fixed { pt: SEND }, h: .Fixed { pt: SEND } }) { mut v =>
+        let (back, over, down) = if waits { (0xDCDCE2u32, 0xDCDCE2u32, 0xDCDCE2u32) } else if busy { (INK, 0x000000u32, 0x000000u32) } else { (CLOTH, CLOTH_DARK, CLOTH_DARKER) }
+        let hit = v.style(ui.Style { font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(back)), hover_bg: .Some(rgb(over)), pressed_bg: .Some(rgb(down)), radius: SEND / 2.0 })
         v.button_box("go", if busy { "Stop" } else { "Ask" }, .Fill, .Fill, hit, if busy { .StopAnswer } else { .SendQuestion })
         v.col("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.decorative()
-            v.system_symbol("icon", if busy { "stop.fill" } else { "arrow.up" }, 16.0, 13.0, ui.FACE_SEMIBOLD, .Color { color: rgb(0xFFFFFF) })
+            v.system_symbol("icon", if busy { "stop.fill" } else { "arrow.up" }, 17.0, 14.0, ui.FACE_SEMIBOLD, .Color { color: rgb(0xFFFFFF) })
         }
     }
 }
@@ -329,12 +679,12 @@ fn models_layer(s: State, mut v: ui.View<Msg>) {
         v.on_click(.CloseModels)
         v.decorative()
         let at = chat_rect(s, v.width(), v.height())
-        let under = at.y + at.h - 12.0 - 7.0 - PILL_H - 8.0
+        let under = at.y + at.h - ASK_EDGE - ASK_PAD - (SEND - PILL_H) / 2.0 - PILL_H - 8.0
         let h = std.num.min(models_h(s), under - HEADER_H - CORD - 12.0)
         v.col("place", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.spacer("above", .Fill, .Fixed { pt: under - h })
             v.row("row", ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
-                v.spacer("before", .Fixed { pt: at.x + 19.0 }, .Fill)
+                v.spacer("before", .Fixed { pt: at.x + ASK_EDGE + ASK_PAD }, .Fill)
                 models_panel(s, mut v)
             }
         }
@@ -390,131 +740,6 @@ fn agent_models(s: State, agent: Agent, here: bool, mut v: ui.View<Msg>) {
                     v.system_symbol("icon", "checkmark", 14.0, 11.0, ui.FACE_SEMIBOLD, .Color { color: rgb(CLOTH) })
                 }
             }
-        }
-    }
-}
-
-/// What can be done about a question that got no answer, or not all of one.
-fn ways_on(s: State, agent: Agent, mut v: ui.View<Msg>) {
-    let others = other_agents(s, agent)
-    let again = s.preferences.is_on(agent) && !is_out_of_reach(s, agent)
-    v.col("ways", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-        if again { way_button("arrow.clockwise", "Try again", agent, mut v) }
-        for other in others { way_button("arrow.right", "Continue with ${other.label()}", other, mut v) }
-    }
-}
-
-fn way_button(symbol: str, label: str, agent: Agent, mut v: ui.View<Msg>) { symbol_button(mut v, agent.command(), symbol, label, CLOTH, CHAT_TEXT_W, .TryAgain { agent }) }
-
-/// After this long the step says that it's still going, in milliseconds.
-const LONG_STEP: u64 = 60000
-
-const STEP_H: f32 = 30.0
-
-@derive(Copy, Eq)
-enum StepState { Done, Now, Next }
-
-/// What the agent has done about the question, what it's doing, and what's next.
-fn ask_steps(s: State, agent: Agent, document: bool, mut v: ui.View<Msg>) {
-    let p = s.progress
-    let back = v.style(ui.Style { bg: .Some(rgb(SIDE)), border: .Some(rgb(LINE)), border_w: 1.0, radius: 12.0, pad: ui.Insets.xy(14.0, 8.0) })
-    v.col("steps", ui.Box { w: .Fill, style: back }) { mut v =>
-        let now = p.step
-        if p.files > 0 || now is .Starting | .Reading {
-            let reading = now is .Starting | .Reading
-            let files = if p.files == 1 { "1 file" } else { "${p.files} files" }
-            let text = if now is .Starting { "Starting" } else if !reading { "Read $files" } else if p.files < 2 { "Reading the file" } else { "Reading $files, ${p.read} done" }
-            ask_step(s, "read", text, if reading { .Now } else { .Done }, mut v)
-            if reading && !p.file.is_empty() {
-                let inset = v.style(ui.Style { pad: ui.Insets { left: 28.0, top: 0.0, right: 0.0, bottom: 4.0 } })
-                v.row("file", ui.Box { w: .Fill, style: inset }) { mut v => one_line(mut v, "name", p.file, 13.0, ui.FACE_REGULAR, MUTED, 20.0) }
-            }
-        }
-        let thinking: StepState = match now { .Thinking => .Now, .Writing => .Done, _ => .Next }
-        // Codex sends its whole answer at once, so there's no telling when it starts on it.
-        let whole = agent is .Codex
-        let doing = if whole { "hinking and writing" } else { "hinking" }
-        let long = thinking is .Now && s.now > p.began + LONG_STEP
-        ask_step(s, "think", if thinking is .Now && s.now < p.retrying { "Reconnecting to ${agent.label()}" } else if long { "Still t$doing" } else { "T$doing" }, thinking, mut v)
-        if !whole { ask_step(s, "write", if document { "Writing the document" } else { "Writing the answer" }, if now is .Writing { .Now } else { .Next }, mut v) }
-    }
-}
-
-fn ask_step(s: State, key: str, text: str, state: StepState, mut v: ui.View<Msg>) {
-    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: STEP_H }, gap: 10.0, align: .Center }) { mut v =>
-        v.col("mark", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.decorative()
-            match state {
-                .Done => v.system_symbol("done", "checkmark.circle.fill", 18.0, 15.0, ui.FACE_MEDIUM, .Color { color: rgb(GREEN) })
-                .Now => ui.kit.spinner(mut v, "busy", 16.0, rgb(CLOTH))
-                .Next => v.system_symbol("next", "circle", 18.0, 14.0, ui.FACE_REGULAR, .Color { color: rgb(0xC9C9D0) })
-            }
-        }
-        one_line(mut v, "text", text, 14.5, if state is .Now { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, match state { .Done => MUTED, .Now => INK, .Next => FAINT }, 22.0)
-        if state is .Now { write(mut v, "time", elapsed(s), 14.5, ui.FACE_REGULAR, MUTED) }
-    }
-}
-
-fn turn(s: State, t: Turn, writing: bool, room: f32, mut v: ui.View<Msg>) {
-    let w = split_answer(t.answer)
-    if !t.case.is_empty() {
-        v.row("case", ui.Box { w: .Fill }) { mut v =>
-            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
-            write(mut v, "number", t.case, 12.5, ui.FACE_REGULAR, MUTED)
-        }
-    }
-    let bubble = v.style(ui.Style { bg: .Some(rgb(WASH)), radius: 10.0, pad: ui.Insets.xy(14.0, 11.0) })
-    v.row("asked", ui.Box { w: .Fill }) { mut v =>
-        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
-        let most = room * 0.86
-        let w = std.num.min(v.measure_text(t.question, font_for(t.question, 14.5, ui.FACE_REGULAR)) + 32.0, most)
-        v.col("question", ui.Box { w: .Fixed { pt: w }, style: bubble }) { mut v => write_long(mut v, "text", t.question, 14.5, INK, most - 28.0) }
-    }
-    v.row("by", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center }) { mut v =>
-        agent_icon(s, mut v, t.agent, 18.0)
-        write(mut v, "agent", t.agent.label(), 13.5, ui.FACE_SEMIBOLD, INK)
-        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
-        if !writing && !w.said.is_empty() { icon_button(mut v, "copy", "doc.on.doc", "Copy answer", .Copy { text: w.said.trim().clone() }, MUTED, 12.0) }
-    }
-    if writing { ask_steps(s, t.agent, w.has_document, mut v) }
-    v.col("answer", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
-        let lines = w.said.split("\n")
-        for i in 0..lines.len() {
-            if lines[i].trim().is_empty() { continue }
-            v.col_ix(i, ui.Box { w: .Fill }) { mut v => write_long(mut v, "text", lines[i], 14.5, INK, room) }
-        }
-    }
-    if w.has_document && (writing || !t.file.is_empty()) {
-        gap(mut v, "before-document", 4.0)
-        document_card(s, t, w, writing, mut v)
-        if writing { latest(w, room, mut v) }
-    }
-    if !t.problem.is_empty() { write_long(mut v, "problem", t.problem, 13.5, RED, room) }
-}
-
-/// The end of a document that's being written, as it grows.
-fn latest(w: Written, room: f32, mut v: ui.View<Msg>) {
-    let lines = latest_lines(w.body)
-    if lines.is_empty() { return }
-    let inset = v.style(ui.Style { pad: ui.Insets.xy(12.0, 4.0) })
-    v.col("latest", ui.Box { w: .Fill, gap: 5.0, style: inset }) { mut v =>
-        for i in 0..lines.len() { v.col_ix(i, ui.Box { w: .Fill }) { mut v => write_long(mut v, "text", lines[i], 13.0, MUTED, room - 24.0) } }
-    }
-}
-
-/// The document an answer came with. It can be opened once it's all there.
-fn document_card(s: State, t: Turn, w: Written, writing: bool, mut v: ui.View<Msg>) {
-    v.stack("document", ui.Box { w: .Fill, h: .Fixed { pt: 64.0 } }) { mut v =>
-        let st = v.style(ui.Style {
-            font: ui.Font.sized(0.0, 0u8), bg: .Some(rgb(0xFFFFFF)), hover_bg: .Some(rgb(if writing { 0xFFFFFF } else { SIDE }))
-            border: .Some(rgb(EDGING)), border_w: 1.0, radius: 10.0
-        })
-        if writing { v.rect("back", ui.Box { w: .Fill, h: .Fill, style: st }) } else { v.button_box("open", t.file, .Fill, .Fill, st, .OpenDraft { client: t.client, name: t.file.clone() }) }
-        let inset = v.style(ui.Style { pad: ui.Insets { left: 9.0, top: 0.0, right: 16.0, bottom: 0.0 } })
-        v.row("face", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, style: inset }) { mut v =>
-            v.decorative()
-            file_picture(s, t.client, if t.file.is_empty() { "draft.html" } else { t.file.clone() }, 50.0, 45.0, mut v)
-            one_line(mut v, "name", if t.file.is_empty() { w.title } else { plain_name(t.file) }, 14.5, ui.FACE_SEMIBOLD, INK, 23.0)
         }
     }
 }

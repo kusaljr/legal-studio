@@ -75,6 +75,12 @@ fn open_ask(mut s: State) {
     s.ask.list = false
     s.ask.deleting = .None
     s.ask.about = about
+    go_to_end(mut s)
+}
+
+fn go_to_end(mut s: State) {
+    s.ask.follows = true
+    s.ask.end = 0.0
 }
 
 /// Keeps the open chat on the page that's on screen, and marks its answer as seen.
@@ -82,7 +88,7 @@ fn follow_page(mut s: State) {
     if !s.is_chatting() { return }
     s.ask.about = subject(s) ?? return
     let at = s.chat() ?? return
-    if !s.ask.list && s.chats[at].unseen {
+    if s.chats[at].unseen {
         s.chats[at].unseen = false
         s.chats_changed = true
     }
@@ -159,6 +165,7 @@ fn send_question(mut s: State) {
 fn begin_answer(mut s: State, chat: u64) {
     s.asked = s.ask.about
     s.progress = Progress {}
+    go_to_end(mut s)
     s.ask_job = .Start { chat }
     s.chats_changed = true
 }
@@ -226,7 +233,7 @@ pub fn problem_text(agent: Agent, why: str) -> str {
 fn end_answer(mut s: State, chat: u64) {
     let last = s.chats[chat].turns.len() - 1
     s.chats[chat].turns[last].pending = false
-    s.chats[chat].unseen = !(s.is_chatting() && !s.ask.list && s.chat() == .Some(chat))
+    s.chats[chat].unseen = !(s.is_chatting() && s.chat() == .Some(chat))
     s.chats_changed = true
 }
 
@@ -309,6 +316,7 @@ fn new_chat(mut s: State) {
 fn pick_chat(mut s: State, at: u64) {
     if !s.chats_on(s.ask.about).contains(at) { return }
     use_chat(mut s, at)
+    go_to_end(mut s)
     s.ask.fresh = false
     s.ask.list = false
     s.ask.deleting = .None
@@ -333,7 +341,7 @@ fn delete_chat(mut s: State) {
     // Another chat shouldn't come up in its place.
     if s.chat() == .Some(at) { s.ask.fresh = true }
     remove_chat(mut s, at)
-    if s.chats_on(s.ask.about).is_empty() { s.ask.list = false }
+    s.ask.list = false
 }
 
 /// Lets go of the chats of a client who went with their last case: they're about that case again.
